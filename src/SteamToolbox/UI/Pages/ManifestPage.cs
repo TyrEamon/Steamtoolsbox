@@ -60,6 +60,7 @@ namespace SteamToolbox.UI.Pages
             _backend.SelectedIndex = 0;
             _backend.SelectedIndexChanged += delegate { RefreshBackendHint(); Disarm(); };
 
+            _result.MaximumSize = new Size(760, 0);
             _fetch.Click += delegate { StartFetch(); };
             _write.Click += delegate { OnWrite(); };
             _overwrite.CheckedChanged += delegate { Disarm(); };

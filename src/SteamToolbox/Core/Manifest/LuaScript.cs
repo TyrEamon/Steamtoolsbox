@@ -171,7 +171,7 @@ namespace SteamToolbox.Core.Manifest
                         message = "第 " + (i + 1).ToString(CultureInfo.InvariantCulture) + " 行的清单号不是数字";
                         return false;
                     }
-                    LuaEntry entry = FindOrCreate(depot);
+                    LuaEntry entry = script.FindOrCreate(depot);
                     entry.ManifestId = gid;
                     continue;
                 }

@@ -27,8 +27,8 @@ namespace SteamToolbox.Core.Manifest
         public static string ResolveRelative(string steamRoot, LuaBackend backend)
         {
             return backend == LuaBackend.OpenSteamTool
-                ? SwitchOperationPlan.OstLuaRelative
-                : SwitchOperationPlan.ResolveStLuaRelative(steamRoot);
+                ? SwitchOperationPlanner.OstLuaRelative
+                : SwitchOperationPlanner.ResolveStLuaRelative(steamRoot);
         }
 
         /// <summary>按目录里的加载器猜后端；两套都不在就是 null（让用户自己选）。</summary>

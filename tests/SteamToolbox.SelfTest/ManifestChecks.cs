@@ -34,7 +34,7 @@ namespace SteamToolbox.SelfTest
                 "SteamToolbox-manifest-import-" + Guid.NewGuid().ToString("N"));
             try
             {
-                RunCore((name, passed) => check(name, passed, null), root);
+                RunCore((name, passed, detail) => check(name, passed, detail), root);
             }
             catch (Exception ex)
             {
@@ -53,7 +53,7 @@ namespace SteamToolbox.SelfTest
             }
         }
 
-        private static void RunCore(Action<string, bool> check, string root)
+        private static void RunCore(Action<string, bool, string> check, string root)
         {
             Directory.CreateDirectory(root);
 
