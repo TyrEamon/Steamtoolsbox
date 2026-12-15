@@ -165,27 +165,12 @@ namespace SteamToolbox.SelfTest
                     configResult.TransactionDirectory,
                     RestoreService.ChecksumsFileName)));
 
-            check("恢复：journal 有 committed 和 before/after 摘要",
-                HasText(
-                    Path.Combine(
-                        configResult.TransactionDirectory,
-                        RestoreService.JournalFileName),
-                    "\"state\":\"committed\"")
-                && HasText(
-                    Path.Combine(
-                        configResult.TransactionDirectory,
-                        RestoreService.JournalFileName),
-                    "\"targetBeforeSha256\"")
-                && HasText(
-                    Path.Combine(
-                        configResult.TransactionDirectory,
-                        RestoreService.JournalFileName),
-                    "\"targetAfterSha256\"")
-                && HasText(
-                    Path.Combine(
-                        configResult.TransactionDirectory,
-                        RestoreService.JournalFileName),
-                    "\"stagingSha256\""));
+            string journalPath = Path.Combine(
+                configResult.TransactionDirectory, RestoreService.JournalFileName);
+            check("恢复：journal 有 committed", HasText(journalPath, "\"state\":\"committed\""));
+            check("恢复：journal 有 before 摘要", HasText(journalPath, "\"targetBeforeSha256\""));
+            check("恢复：journal 有 after 摘要", HasText(journalPath, "\"targetAfterSha256\""));
+            check("恢复：journal 有 staging 摘要", HasText(journalPath, "\"stagingSha256\""));
 
             check("恢复：checksums 可重算",
                 ChecksumsMatch(

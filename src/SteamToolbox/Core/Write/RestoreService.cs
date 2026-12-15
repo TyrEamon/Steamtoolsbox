@@ -231,10 +231,17 @@ namespace SteamToolbox.Core.Write
                     "File.Replace 失败，目标未修改");
             }
 
-            TryAppend(
-                context.Transaction,
-                "replaced",
-                "File.Replace 已完成");
+            try
+            {
+                context.Transaction.Append("replaced", "File.Replace 已完成");
+            }
+            catch (Exception)
+            {
+                return RollbackAfterReplace(
+                    context,
+                    RestoreStatus.CommitRecordFailedRolledBack,
+                    "替换后事务记录失败");
+            }
 
             string actualSha;
             string verifyMessage;
@@ -258,12 +265,21 @@ namespace SteamToolbox.Core.Write
                     "恢复结果不是有效 VDF，已拒绝提交");
             }
 
-            TryAppend(
-                context.Transaction,
-                "verified",
-                "目标哈希与 VDF 校验通过",
-                "targetAfterSha256",
-                actualSha);
+            try
+            {
+                context.Transaction.Append(
+                    "verified",
+                    "目标哈希与 VDF 校验通过",
+                    "targetAfterSha256",
+                    actualSha);
+            }
+            catch (Exception)
+            {
+                return RollbackAfterReplace(
+                    context,
+                    RestoreStatus.CommitRecordFailedRolledBack,
+                    "验证后事务记录失败");
+            }
 
             try
             {
