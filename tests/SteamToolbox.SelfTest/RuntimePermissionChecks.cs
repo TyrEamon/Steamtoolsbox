@@ -143,12 +143,12 @@ namespace SteamToolbox.SelfTest
             CheckItem baseline = ConfigFileProbe.ProbeC1(readSteam);
             Program.Check("ReadData 测试基线 C1 为 Present",
                 baseline.Result == CheckResult.Present);
-            FileSecurity original = File.GetAccessControl(configPath);
+            var denyRead = new FileSystemAccessRule(
+                user, FileSystemRights.ReadData, AccessControlType.Deny);
             try
             {
                 FileSecurity denied = File.GetAccessControl(configPath);
-                denied.AddAccessRule(new FileSystemAccessRule(
-                    user, FileSystemRights.ReadData, AccessControlType.Deny));
+                denied.AddAccessRule(denyRead);
                 File.SetAccessControl(configPath, denied);
 
                 CheckItem c1;
@@ -177,7 +177,9 @@ namespace SteamToolbox.SelfTest
             }
             finally
             {
-                File.SetAccessControl(configPath, original);
+                FileSecurity restored = File.GetAccessControl(configPath);
+                restored.RemoveAccessRuleSpecific(denyRead);
+                File.SetAccessControl(configPath, restored);
             }
 
             SortedDictionary<string, Program.FixtureEntry> after =
