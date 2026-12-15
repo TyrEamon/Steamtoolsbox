@@ -16,7 +16,7 @@ namespace SteamToolbox.UI
 {
     public sealed class MainForm : Form
     {
-        private static readonly string[] NavTitles = { "首页", "环境诊断", "备份恢复", "操作日志", "设置" };
+        private static readonly string[] NavTitles = { "首页", "环境诊断", "清单导入", "备份恢复", "操作日志", "设置" };
 
         private readonly AppSettings _settings;
         private readonly OpLog _log;
@@ -26,7 +26,7 @@ namespace SteamToolbox.UI
         private readonly Panel _host = new Panel();
         private readonly Label _status = new Label();
         private readonly List<Button> _nav = new List<Button>();
-        private readonly PageBase[] _pages = new PageBase[5];
+        private readonly PageBase[] _pages = new PageBase[6];
         private int _diagnosticGeneration;
 
         private int _current;
@@ -150,9 +150,10 @@ namespace SteamToolbox.UI
                 delegate { RunDiagnostics(true); },
                 ShowSwitchPreview);
             _pages[1] = new DiagnosticsPage(_view, RunDiagnostics);
-            _pages[2] = new BackupPage(_view);
-            _pages[3] = new LogPage(_view);
-            _pages[4] = new SettingsPage(_view, RefreshHomeAndLog);
+            _pages[2] = new ManifestPage(_view);
+            _pages[3] = new BackupPage(_view);
+            _pages[4] = new LogPage(_view);
+            _pages[5] = new SettingsPage(_view, RefreshHomeAndLog);
 
             foreach (var p in _pages)
             {
@@ -255,7 +256,7 @@ namespace SteamToolbox.UI
             if (string.IsNullOrWhiteSpace(_settings.SteamRoot))
             {
                 _status.Text = "请先在设置中选择 Steam 安装目录。";
-                Navigate(4);
+                Navigate(5);
                 return;
             }
             int generation = ++_diagnosticGeneration;
@@ -324,7 +325,7 @@ namespace SteamToolbox.UI
         {
             _pages[_current].RefreshView();
             if (_current != 0) _pages[0].RefreshView();
-            if (_current != 3) _pages[3].RefreshView();
+            if (_current != 4) _pages[4].RefreshView();
         }
 
         /// <summary>profile 保存后只刷新依赖它的首页与日志页，避免覆盖设置页尚未保存的路径输入。</summary>
@@ -342,7 +343,7 @@ namespace SteamToolbox.UI
             _view.A3LatestUtc = null;
             _view.LatestDiagnosticLog = null;
             if (_pages[0] != null) _pages[0].RefreshView();
-            if (_pages[3] != null) _pages[3].RefreshView();
+            if (_pages[4] != null) _pages[4].RefreshView();
             _status.Text = BuildStatusText() + "　·　设置已更新，请重新诊断";
         }
 
