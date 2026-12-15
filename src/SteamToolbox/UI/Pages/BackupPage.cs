@@ -27,7 +27,9 @@ namespace SteamToolbox.UI.Pages
         private readonly FlatButton _verify = new FlatButton();
         private readonly FlatButton _refresh = new FlatButton();
         private readonly FlatButton _restore = new FlatButton();
+        private readonly BackupPageFeedback _feedback = new BackupPageFeedback();
         private bool _busy;
+        private bool _suppressSelectionReset;
         private int _generation;
 
         public BackupPage(SessionView view)
@@ -80,9 +82,10 @@ namespace SteamToolbox.UI.Pages
             {
                 _generation++;
                 ClearSnapshots();
-                _result.Text = "尚未创建或校验。点击上方按钮开始；页面不会自动读取目录。";
-                _result.ForeColor = Theme.TextSub;
-                _status.Text = "等待手动操作；不会自动创建快照。";
+                _feedback.ResetText(
+                    "尚未创建或校验。点击上方按钮开始；页面不会自动读取目录。",
+                    "等待手动操作；不会自动创建快照。");
+                ApplyFeedback(Theme.TextSub);
             }
             UpdateButtonState();
         }
@@ -133,8 +136,8 @@ namespace SteamToolbox.UI.Pages
                 _generation++;
                 ClearSnapshots();
                 UpdateSourceText();
-                _result.Text = "对象已切换；请先刷新快照列表，再选择要校验的备份。";
-                _result.ForeColor = Theme.TextSub;
+                _feedback.ResetForSelection(null);
+                ApplyFeedback(Theme.TextSub);
                 UpdateButtonState();
             };
 
@@ -167,7 +170,15 @@ namespace SteamToolbox.UI.Pages
             _snapshot.Width = 430;
             _snapshot.Font = Theme.Body;
             _snapshot.Margin = new Padding(0, 0, 8, 0);
-            _snapshot.SelectedIndexChanged += delegate { UpdateButtonState(); };
+            _snapshot.SelectedIndexChanged += delegate
+            {
+                if (_feedback.ShouldResetForSelection(_busy, _suppressSelectionReset))
+                {
+                    _feedback.ResetForSelection(_snapshot.SelectedItem as string);
+                    ApplyFeedback(Theme.TextSub);
+                }
+                UpdateButtonState();
+            };
             snapshotRow.Controls.Add(_snapshot);
             _refresh.Text = "刷新快照列表";
             _refresh.Width = 120;
@@ -297,6 +308,9 @@ namespace SteamToolbox.UI.Pages
                 return;
             }
 
+            _feedback.ResetForOperation("等待确认创建配置快照…");
+            ApplyFeedback(Theme.TextSub);
+
             string confirm = "即将创建配置快照：\r\n\r\n"
                 + "源对象：" + objectName + "\r\n"
                 + "备份根：" + backupRoot + "\r\n\r\n"
@@ -310,7 +324,10 @@ namespace SteamToolbox.UI.Pages
                 MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
-                _status.Text = "已取消创建；未读取或写入任何文件。";
+                _feedback.ResetText(
+                    "已取消创建；未读取或写入任何文件。",
+                    "已取消创建；未读取或写入任何文件。");
+                ApplyFeedback(Theme.TextSub);
                 return;
             }
 
@@ -326,13 +343,14 @@ namespace SteamToolbox.UI.Pages
                 if (IsDisposed || generation != _generation) return;
 
                 AddOrSelectSnapshot(reference.SnapshotId);
-                _result.Text = "对象：" + reference.ObjectName + "\r\n"
+                _feedback.MarkVerified(
+                    "对象：" + reference.ObjectName + "\r\n"
                     + "快照 ID：" + reference.SnapshotId + "\r\n"
                     + "字节数：" + BackupPageText.FormatBytes(reference.PayloadBytes)
                     + "（" + reference.PayloadBytes.ToString(CultureInfo.InvariantCulture) + " B）\r\n"
-                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）";
-                _result.ForeColor = Theme.Ok;
-                _status.Text = "创建完成；未修改 Steam 目录。";
+                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）",
+                    "创建完成；未修改 Steam 目录。");
+                ApplyFeedback(Theme.Ok);
                 Log("backup.create",
                     "object", reference.ObjectName,
                     "snapshotId", reference.SnapshotId,
@@ -382,13 +400,14 @@ namespace SteamToolbox.UI.Pages
                     () => BackupStore.VerifyAt(backupRoot, objectName, snapshotId));
                 if (IsDisposed) return;
 
-                _result.Text = "对象：" + reference.ObjectName + "\r\n"
+                _feedback.MarkVerified(
+                    "对象：" + reference.ObjectName + "\r\n"
                     + "快照 ID：" + reference.SnapshotId + "\r\n"
                     + "字节数：" + BackupPageText.FormatBytes(reference.PayloadBytes)
                     + "（" + reference.PayloadBytes.ToString(CultureInfo.InvariantCulture) + " B）\r\n"
-                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）";
-                _result.ForeColor = Theme.Ok;
-                _status.Text = "校验通过；未修改任何文件。";
+                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）",
+                    "校验通过；未修改任何文件。");
+                ApplyFeedback(Theme.Ok);
                 Log("backup.verify",
                     "object", reference.ObjectName,
                     "snapshotId", reference.SnapshotId,
@@ -432,23 +451,20 @@ namespace SteamToolbox.UI.Pages
             SetBusy(true, "正在后台列出符合本产品格式的快照…");
             try
             {
-                IList<string> ids = await Task.Run(
-                    () => BackupStore.ListSnapshots(backupRoot, objectName));
+                SnapshotListResult listing = await Task.Run(
+                    () => BackupStore.ListSnapshotsDetailed(backupRoot, objectName));
                 if (IsDisposed || generation != _generation) return;
 
-                _snapshot.Items.Clear();
-                foreach (string id in ids) _snapshot.Items.Add(id);
-                if (_snapshot.Items.Count > 0) _snapshot.SelectedIndex = 0;
-
-                _result.Text = ids.Count == 0
-                    ? "没有找到符合本产品 manifest 格式的快照；Markdown 报告或其他文件不会被当作备份。"
-                    : "已列出 " + ids.Count.ToString(CultureInfo.InvariantCulture)
-                        + " 个快照。选择后可校验；损坏的备份会由校验明确拒绝。";
-                _result.ForeColor = ids.Count == 0 ? Theme.Undetermined : Theme.TextSub;
-                _status.Text = "快照列表已更新；未修改任何文件。";
+                ReplaceSnapshots(listing.SnapshotIds);
+                _feedback.ResetText(
+                    BackupPageText.SnapshotListStatus(listing),
+                    ListStatusText(listing));
+                ApplyFeedback(ListResultColor(listing));
                 Log("backup.list",
                     "object", objectName,
-                    "count", ids.Count.ToString(CultureInfo.InvariantCulture),
+                    "count", listing.SnapshotIds.Count.ToString(CultureInfo.InvariantCulture),
+                    "skipped", listing.SkippedCandidates.ToString(CultureInfo.InvariantCulture),
+                    "rootState", listing.RootState.ToString(),
                     "result", "ok");
             }
             catch (BackupException ex)
@@ -469,13 +485,40 @@ namespace SteamToolbox.UI.Pages
 
         private void AddOrSelectSnapshot(string snapshotId)
         {
-            int index = _snapshot.Items.IndexOf(snapshotId);
-            if (index < 0)
+            _suppressSelectionReset = true;
+            try
             {
-                _snapshot.Items.Insert(0, snapshotId);
-                index = 0;
+                int index = _snapshot.Items.IndexOf(snapshotId);
+                if (index < 0)
+                {
+                    _snapshot.Items.Insert(0, snapshotId);
+                    index = 0;
+                }
+                _snapshot.SelectedIndex = index;
             }
-            _snapshot.SelectedIndex = index;
+            finally
+            {
+                _suppressSelectionReset = false;
+            }
+            UpdateButtonState();
+        }
+
+        private void ReplaceSnapshots(IList<string> snapshotIds)
+        {
+            _suppressSelectionReset = true;
+            try
+            {
+                _snapshot.Items.Clear();
+                if (snapshotIds != null)
+                {
+                    foreach (string id in snapshotIds) _snapshot.Items.Add(id);
+                }
+                if (_snapshot.Items.Count > 0) _snapshot.SelectedIndex = 0;
+            }
+            finally
+            {
+                _suppressSelectionReset = false;
+            }
             UpdateButtonState();
         }
 
@@ -495,7 +538,15 @@ namespace SteamToolbox.UI.Pages
             _create.Enabled = !busy;
             _restore.Enabled = false;
             _verify.Enabled = !busy && _snapshot.SelectedIndex >= 0;
-            if (status != null) _status.Text = status;
+            if (busy)
+            {
+                _feedback.ResetForOperation(status);
+                ApplyFeedback(Theme.TextSub);
+            }
+            else if (status != null)
+            {
+                _status.Text = status;
+            }
         }
 
         private void UpdateButtonState()
@@ -504,11 +555,37 @@ namespace SteamToolbox.UI.Pages
             _restore.Enabled = false;
         }
 
+        private void ApplyFeedback(Color color)
+        {
+            _result.Text = _feedback.ResultText;
+            _result.ForeColor = color;
+            _status.Text = _feedback.StatusText;
+        }
+
+        private static string ListStatusText(SnapshotListResult result)
+        {
+            if (result.RootState == BackupRootState.Missing)
+                return "备份根不存在；未修改任何文件。";
+            if (result.RootState == BackupRootState.Unreadable)
+                return "备份根不可读；未修改任何文件。";
+            return "快照列表已更新；未修改任何文件。";
+        }
+
+        private static Color ListResultColor(SnapshotListResult result)
+        {
+            if (result.RootState == BackupRootState.Unreadable) return Theme.Bad;
+            if (result.RootState == BackupRootState.Missing
+                || result.SkippedCandidates > 0)
+            {
+                return Theme.Undetermined;
+            }
+            return Theme.TextSub;
+        }
+
         private void ShowInputError(string message)
         {
-            _result.Text = message;
-            _result.ForeColor = Theme.Bad;
-            _status.Text = "操作未开始。";
+            _feedback.ResetText(message, "操作未开始。");
+            ApplyFeedback(Theme.Bad);
             MessageBox.Show(this, message, "无法执行", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
@@ -520,9 +597,10 @@ namespace SteamToolbox.UI.Pages
             string snapshotId)
         {
             string explanation = BackupPageText.Explain(ex.Kind);
-            _result.Text = title + "\r\n" + explanation;
-            _result.ForeColor = Theme.Bad;
-            _status.Text = title + "；没有强制继续入口。";
+            _feedback.ResetText(
+                title + "\r\n" + explanation,
+                title + "；没有强制继续入口。");
+            ApplyFeedback(Theme.Bad);
             LogFailure(eventName, "rejected", ex.Kind.ToString(), objectName, snapshotId);
         }
 
@@ -533,9 +611,10 @@ namespace SteamToolbox.UI.Pages
             string objectName,
             string snapshotId)
         {
-            _result.Text = title + "\r\n操作失败；请检查路径、权限和可用空间后重试。";
-            _result.ForeColor = Theme.Bad;
-            _status.Text = title + "；没有自动重试或强制继续。";
+            _feedback.ResetText(
+                title + "\r\n操作失败；请检查路径、权限和可用空间后重试。",
+                title + "；没有自动重试或强制继续。");
+            ApplyFeedback(Theme.Bad);
             LogFailure(
                 eventName,
                 "error",

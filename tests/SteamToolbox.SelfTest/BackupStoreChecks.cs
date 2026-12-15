@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using SteamToolbox.Core.Backup;
 
@@ -81,6 +83,7 @@ namespace SteamToolbox.SelfTest
                     missingBackupRoot,
                     configRef,
                     loginRef);
+                CheckUnreadableBackupRoot();
 
                 CheckPayloadTamper(configRef, backupRoot);
                 CheckManifestTruncation(loginRef, backupRoot);
@@ -268,17 +271,28 @@ namespace SteamToolbox.SelfTest
                 loginIds.Contains(loginRef.SnapshotId)
                 && !loginIds.Contains(configRef.SnapshotId));
 
-            bool missingEmpty = false;
-            try
-            {
-                IList<string> missing = BackupStore.ListSnapshots(
-                    missingBackupRoot, BackupStore.ConfigFileName);
-                missingEmpty = missing != null && missing.Count == 0;
-            }
-            catch (Exception)
-            {
-            }
-            Program.Check("缺失备份根返回空快照列表", missingEmpty);
+            SnapshotListResult configListing = BackupStore.ListSnapshotsDetailed(
+                backupRoot, BackupStore.ConfigFileName);
+            Program.Check(
+                "详细列举返回存在的备份根和有效 ID",
+                configListing.RootState == BackupRootState.Present
+                && configListing.SnapshotIds.Contains(configRef.SnapshotId)
+                && !configListing.SnapshotIds.Contains(loginRef.SnapshotId));
+            Program.Check(
+                "正常快照不产生跳过候选",
+                configListing.SkippedCandidates == 0);
+
+            SnapshotListResult missingListing = BackupStore.ListSnapshotsDetailed(
+                missingBackupRoot, BackupStore.ConfigFileName);
+            Program.Check(
+                "缺失备份根返回 Missing 状态",
+                missingListing.RootState == BackupRootState.Missing
+                && missingListing.SnapshotIds.Count == 0
+                && missingListing.SkippedCandidates == 0);
+            Program.Check(
+                "缺失备份根仍返回空快照列表",
+                BackupStore.ListSnapshots(
+                    missingBackupRoot, BackupStore.ConfigFileName).Count == 0);
 
             string bogus = Path.Combine(
                 backupRoot,
@@ -292,9 +306,15 @@ namespace SteamToolbox.SelfTest
                     "# not a snapshot");
                 IList<string> ids = BackupStore.ListSnapshots(
                     backupRoot, BackupStore.ConfigFileName);
+                SnapshotListResult bogusListing = BackupStore.ListSnapshotsDetailed(
+                    backupRoot, BackupStore.ConfigFileName);
                 Program.Check(
                     "任意 Markdown 目录不列入快照",
                     !ids.Contains(Path.GetFileName(bogus)));
+                Program.Check(
+                    "普通 Markdown 目录不计入损坏候选",
+                    bogusListing.SkippedCandidates == 0
+                    && !bogusListing.SnapshotIds.Contains(Path.GetFileName(bogus)));
             }
             catch (Exception ex)
             {
@@ -322,6 +342,88 @@ namespace SteamToolbox.SelfTest
             {
             }
             Program.Check("快照列表拒绝不受支持对象", invalidObjectRejected);
+        }
+
+        private static void CheckUnreadableBackupRoot()
+        {
+            string root = NewTempName("SteamToolboxUnreadableList-");
+            Directory.CreateDirectory(root);
+
+            SecurityIdentifier user = CurrentUserSid();
+            if (user == null)
+            {
+                TryDeleteEmptyDirectory(root);
+                Program.Check("备份根不可读自检用户可用", false);
+                return;
+            }
+
+            var deny = new FileSystemAccessRule(
+                user,
+                FileSystemRights.ListDirectory,
+                AccessControlType.Deny);
+            try
+            {
+                DirectorySecurity security = Directory.GetAccessControl(root);
+                security.AddAccessRule(deny);
+                Directory.SetAccessControl(root, security);
+
+                SnapshotListResult result = BackupStore.ListSnapshotsDetailed(
+                    root, BackupStore.ConfigFileName);
+                Program.Check(
+                    "不可读备份根返回 Unreadable 状态",
+                    result.RootState == BackupRootState.Unreadable
+                    && result.SnapshotIds.Count == 0
+                    && result.SkippedCandidates == 0);
+
+                bool legacyRejected = false;
+                try
+                {
+                    BackupStore.ListSnapshots(root, BackupStore.ConfigFileName);
+                }
+                catch (BackupException ex)
+                {
+                    legacyRejected = ex.Kind == BackupFailureKind.InvalidPath;
+                }
+                catch (Exception)
+                {
+                }
+                Program.Check("旧列举接口对不可读根仍明确拒绝", legacyRejected);
+            }
+            catch (Exception ex)
+            {
+                Program.Check(
+                    "备份根不可读状态自检未处理异常",
+                    false,
+                    ex.GetType().Name);
+            }
+            finally
+            {
+                try
+                {
+                    DirectorySecurity restored = Directory.GetAccessControl(root);
+                    restored.RemoveAccessRuleSpecific(deny);
+                    Directory.SetAccessControl(root, restored);
+                }
+                catch (Exception)
+                {
+                }
+                TryDeleteEmptyDirectory(root);
+            }
+        }
+
+        private static SecurityIdentifier CurrentUserSid()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    return identity == null ? null : identity.User;
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static void CheckPositive(
@@ -489,11 +591,18 @@ namespace SteamToolbox.SelfTest
                     && File.Exists(manifestPath)
                     && File.Exists(checksumPath));
 
-                IList<string> ids = BackupStore.ListSnapshots(
+                IList<string> legacyIds = BackupStore.ListSnapshots(
+                    backupRoot, reference.ObjectName);
+                SnapshotListResult listing = BackupStore.ListSnapshotsDetailed(
                     backupRoot, reference.ObjectName);
                 Program.Check(
                     "损坏 payload 仍作为本产品格式快照列出",
-                    ids.Contains(reference.SnapshotId));
+                    legacyIds.Contains(reference.SnapshotId)
+                    && listing.RootState == BackupRootState.Present
+                    && listing.SnapshotIds.Contains(reference.SnapshotId));
+                Program.Check(
+                    "损坏 payload 不计入 manifest 候选跳过数",
+                    listing.SkippedCandidates == 0);
             }
             catch (Exception ex)
             {
@@ -532,11 +641,19 @@ namespace SteamToolbox.SelfTest
                     "manifest 截断不自动修复",
                     File.Exists(manifestPath) && File.Exists(checksumPath));
 
-                IList<string> ids = BackupStore.ListSnapshots(
+                IList<string> legacyIds = BackupStore.ListSnapshots(
+                    backupRoot, reference.ObjectName);
+                SnapshotListResult listing = BackupStore.ListSnapshotsDetailed(
                     backupRoot, reference.ObjectName);
                 Program.Check(
                     "manifest 截断的快照不列入可选列表",
-                    !ids.Contains(reference.SnapshotId));
+                    !legacyIds.Contains(reference.SnapshotId)
+                    && !listing.SnapshotIds.Contains(reference.SnapshotId));
+                Program.Check(
+                    "manifest 截断计入被跳过的候选数",
+                    listing.RootState == BackupRootState.Present
+                    && listing.SkippedCandidates == 1
+                    && listing.SnapshotIds.Count == 0);
             }
             catch (Exception ex)
             {

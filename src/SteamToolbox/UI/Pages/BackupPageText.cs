@@ -46,6 +46,40 @@ namespace SteamToolbox.UI.Pages
             }
         }
 
+        public static string SnapshotListStatus(SnapshotListResult result)
+        {
+            if (result == null)
+                return "无法读取快照列表；请检查备份根。";
+
+            if (result.RootState == BackupRootState.Missing)
+                return "备份根不存在；请检查设置中的备份目录。";
+            if (result.RootState == BackupRootState.Unreadable)
+                return "备份根不可读；请检查路径权限或备份目录是否可用。";
+
+            int count = result.SnapshotIds == null ? 0 : result.SnapshotIds.Count;
+            int skipped = result.SkippedCandidates;
+            if (count == 0)
+            {
+                if (skipped > 0)
+                {
+                    return "没有可用快照；已跳过 "
+                        + skipped.ToString(CultureInfo.InvariantCulture)
+                        + " 个候选（manifest 损坏、校验失败或不可读）。";
+                }
+                return "没有找到符合本产品 manifest 格式的快照；"
+                    + "Markdown 报告或其他文件不会被当作备份。";
+            }
+
+            string text = "已列出 " + count.ToString(CultureInfo.InvariantCulture)
+                + " 个快照。选择后可校验；";
+            if (skipped > 0)
+            {
+                text += "另有 " + skipped.ToString(CultureInfo.InvariantCulture)
+                    + " 个候选因 manifest 损坏、校验失败或不可读被跳过。";
+            }
+            return text + "损坏的 payload 会由校验明确拒绝。";
+        }
+
         public static string FormatBytes(long bytes)
         {
             if (bytes < 0) bytes = 0;

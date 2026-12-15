@@ -224,24 +224,67 @@ namespace SteamToolbox.Core.Backup
         /// </summary>
         public static IList<string> ListSnapshots(string backupRoot, string objectName)
         {
+            SnapshotListResult result = ListSnapshotsDetailed(backupRoot, objectName);
+            // 旧调用方只能拿到 ID，不能表达根状态；不可读仍按原有错误语义拒绝。
+            if (result.RootState == BackupRootState.Unreadable)
+                throw Fail(BackupFailureKind.InvalidPath, "备份根不可读");
+            return result.SnapshotIds;
+        }
+
+        /// <summary>
+        /// 与 ListSnapshots 相同的安全边界，但把根状态和被跳过的候选数一并返回。
+        /// 仍只把 manifest 可安全读取的快照放入 SnapshotIds；不会在列举阶段读取 payload。
+        /// </summary>
+        public static SnapshotListResult ListSnapshotsDetailed(
+            string backupRoot, string objectName)
+        {
             ValidateObjectName(objectName);
             string backupPath = NormalizeDirectory(backupRoot, "备份根");
-            EnsureNoReparseInExistingChain(
-                backupPath, BackupFailureKind.ReparsePoint, "备份根路径包含重解析点");
 
             FileAttributes rootAttributes;
-            if (!TryGetAttributes(
-                backupPath,
-                BackupFailureKind.InvalidPath,
-                "备份根不可读",
-                out rootAttributes))
+            try
             {
-                return new List<string>();
+                rootAttributes = File.GetAttributes(backupPath);
             }
+            catch (FileNotFoundException)
+            {
+                EnsureNoReparseInExistingChain(
+                    backupPath, BackupFailureKind.ReparsePoint, "备份根路径包含重解析点");
+                return new SnapshotListResult(
+                    new List<string>(), 0, BackupRootState.Missing);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                EnsureNoReparseInExistingChain(
+                    backupPath, BackupFailureKind.ReparsePoint, "备份根路径包含重解析点");
+                return new SnapshotListResult(
+                    new List<string>(), 0, BackupRootState.Missing);
+            }
+            catch (Exception)
+            {
+                // 根存在但属性不可读；不把它伪装成“没有快照”。
+                return new SnapshotListResult(
+                    new List<string>(), 0, BackupRootState.Unreadable);
+            }
+
             if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
                 throw Fail(BackupFailureKind.ReparsePoint, "备份根是重解析点");
             if ((rootAttributes & FileAttributes.Directory) == 0)
                 throw Fail(BackupFailureKind.InvalidPath, "备份根不是目录");
+
+            EnsureNoReparseInExistingChain(
+                backupPath, BackupFailureKind.ReparsePoint, "备份根路径包含重解析点");
+
+            // 属性可读不等于目录可枚举；根目录无列举权限时也要明确为不可读。
+            try
+            {
+                Directory.GetDirectories(backupPath);
+            }
+            catch (Exception)
+            {
+                return new SnapshotListResult(
+                    new List<string>(), 0, BackupRootState.Unreadable);
+            }
 
             string objectPath = Path.Combine(backupPath, objectName);
             EnsureNoReparseInExistingChain(
@@ -253,7 +296,8 @@ namespace SteamToolbox.Core.Backup
                 "备份对象目录不可读",
                 out objectAttributes))
             {
-                return new List<string>();
+                return new SnapshotListResult(
+                    new List<string>(), 0, BackupRootState.Present);
             }
             if ((objectAttributes & FileAttributes.ReparsePoint) != 0)
                 throw Fail(BackupFailureKind.ReparsePoint, "备份对象目录是重解析点");
@@ -271,6 +315,7 @@ namespace SteamToolbox.Core.Backup
             }
 
             var ids = new List<string>();
+            int skippedCandidates = 0;
             foreach (string directory in directories)
             {
                 string id = Path.GetFileName(directory);
@@ -283,17 +328,50 @@ namespace SteamToolbox.Core.Backup
                 }
                 catch (BackupException)
                 {
-                    // 目录名安全但内容不是本产品格式，或清单已损坏：不列入可选备份。
+                    // 目录名安全但 manifest 不可安全读取：只计数，不列入可选列表。
+                    if (HasSnapshotArtifacts(directory)) skippedCandidates++;
                 }
                 catch (Exception)
                 {
-                    // 单个候选不可读不应阻塞其他快照；VerifyAt 仍会再次严格校验。
+                    // 单个候选不可读不应阻塞其他快照；候选不可读也计入跳过。
+                    if (HasSnapshotArtifacts(directory)) skippedCandidates++;
                 }
             }
 
             ids.Sort(StringComparer.Ordinal);
             ids.Reverse();
-            return ids;
+            return new SnapshotListResult(ids, skippedCandidates, BackupRootState.Present);
+        }
+
+        /// <summary>
+        /// 判断候选目录是否带有本产品快照文件痕迹。用于区分“损坏快照”和
+        /// 普通 Markdown/临时目录；无法判断时保守地视为候选。
+        /// </summary>
+        private static bool HasSnapshotArtifacts(string directory)
+        {
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(directory);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    return true;
+
+                foreach (string entry in Directory.GetFileSystemEntries(directory))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (string.Equals(name, PayloadFileName, StringComparison.Ordinal)
+                        || string.Equals(name, ManifestFileName, StringComparison.Ordinal)
+                        || string.Equals(
+                            name, ManifestChecksumFileName, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
         }
 
         private static SourceSnapshot ReadSource(string steamPath, string objectName)
