@@ -127,6 +127,42 @@ namespace SteamToolbox.SelfTest
             check("清单: 自定义模板优先", viaCustom.Ok && viaCustom.Source.IndexOf("mirror.example", StringComparison.Ordinal) >= 0,
                 viaCustom.Message);
 
+            // ---- 查各源 / 按源取 ----
+            var scan = new FakeHttp();
+            scan.Body[urls[0]] = PlaceholderLua;
+            scan.Fail.Add(urls[1]);
+            scan.FailMessage[urls[1]] = "HTTP 404";
+            System.Collections.Generic.List<SourceProbe> probes = LuaFetcher.ProbeAll(646570, scan, string.Empty);
+            check("清单: 查各源返回两家", probes.Count == 2, probes.Count.ToString());
+            check("清单: 空壳被标空壳", probes[0].State == SourceState.Placeholder && probes[0].StateText == "空壳", probes[0].Message);
+            check("清单: 404 被标没有", probes[1].State == SourceState.Missing && probes[1].StateText == "没有", probes[1].Message);
+            check("清单: 源名可读", probes[0].Name == "maniLuahub" && probes[1].Name == "cf-manifest-hub",
+                probes[0].Name + "/" + probes[1].Name);
+
+            var both = new FakeHttp();
+            both.Body[urls[0]] = SampleLua;
+            both.Body[urls[1]] = SampleLua;
+            System.Collections.Generic.List<SourceProbe> bothProbes = LuaFetcher.ProbeAll(646570, both, string.Empty);
+            check("清单: 两家都有时都标有",
+                bothProbes[0].State == SourceState.Found && bothProbes[1].State == SourceState.Found, bothProbes[1].Message);
+            check("清单: 查询阶段就带回正文", bothProbes[1].Text.IndexOf("setManifestid", StringComparison.Ordinal) >= 0,
+                "没带回正文");
+
+            var pick = new FakeHttp();
+            pick.Body[urls[1]] = SampleLua;
+            string pickDir = Path.Combine(root, "cache5");
+            LuaFetchResult picked = LuaFetcher.FetchFrom(646570, urls[1], pickDir, pick);
+            check("清单: 指定源能取到",
+                picked.Ok && picked.Source.IndexOf("cf-manifest-hub", StringComparison.Ordinal) >= 0, picked.Message);
+            check("清单: 按源取也写缓存", File.Exists(LuaFetcher.CachePath(pickDir, 646570)), pickDir);
+
+            var noFallback = new FakeHttp();
+            noFallback.Body[urls[1]] = SampleLua;
+            LuaFetchResult stuck = LuaFetcher.FetchFrom(646570, urls[0], Path.Combine(root, "cache6"), noFallback);
+            check("清单: 指定源失败不换源", !stuck.Ok && stuck.Tried.Count == 1, stuck.Message);
+            check("清单: 源名映射",
+                LuaFetcher.NameOf("https://hubcapmanifest.com/api/v1/manifest/1") == "Hubcap（含清单）", "映射错");
+
             // ---- 落盘 ----
             string steam = Path.Combine(root, "steam");
             Directory.CreateDirectory(Path.Combine(steam, "config", "st-plug-in"));
@@ -403,6 +439,7 @@ namespace SteamToolbox.SelfTest
         {
             public readonly Dictionary<string, string> Body = new Dictionary<string, string>();
             public readonly List<string> Fail = new List<string>();
+            public readonly Dictionary<string, string> FailMessage = new Dictionary<string, string>();
 
             public bool TryGet(string url, out string body, out string message)
             {
@@ -410,7 +447,7 @@ namespace SteamToolbox.SelfTest
                 message = string.Empty;
                 if (Fail.Contains(url))
                 {
-                    message = "测试里指定的失败";
+                    message = FailMessage.ContainsKey(url) ? FailMessage[url] : "测试里指定的失败";
                     return false;
                 }
                 if (Body.TryGetValue(url, out body)) return true;

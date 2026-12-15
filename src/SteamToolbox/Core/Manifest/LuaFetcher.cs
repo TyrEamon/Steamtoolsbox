@@ -178,6 +178,46 @@ namespace SteamToolbox.Core.Manifest
         }
     }
 
+    /// <summary>一个源对一个 appid 的结论。</summary>
+    public enum SourceState
+    {
+        Found,
+        Placeholder,
+        Missing,
+        Failed
+    }
+
+    /// <summary>
+    /// 单源探测结果。查的时候就把正文一起取回来了，用户在列表里换源不用再发一次请求。
+    /// </summary>
+    public sealed class SourceProbe
+    {
+        public string Name = string.Empty;
+        public string Host = string.Empty;
+        public string Url = string.Empty;
+        public SourceState State;
+        public string Message = string.Empty;
+        public string Text = string.Empty;
+
+        public string StateText
+        {
+            get
+            {
+                switch (State)
+                {
+                    case SourceState.Found:
+                        return "有";
+                    case SourceState.Placeholder:
+                        return "空壳";
+                    case SourceState.Missing:
+                        return "没有";
+                    default:
+                        return "失败";
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// 多源取 lua。顺序是：本地缓存（仅在全部在线源失败时才用）→ 明路源 → 备用镜像 → 自定义模板。
     /// 空壳（没有 setManifestid）不当作成功，继续试下一个源。
@@ -256,6 +296,115 @@ namespace SteamToolbox.Core.Manifest
                 ? "没有可用的源"
                 : "所有源都没拿到可用脚本：" + string.Join("；", failures.ToArray());
             return result;
+        }
+
+        /// <summary>逐个源探一遍，给“查各源 → 选源取”用。只发查询请求，不改任何本地文件。</summary>
+        public static List<SourceProbe> ProbeAll(int appId, ILuaHttp http, string extraTemplate)
+        {
+            var probes = new List<SourceProbe>();
+            if (appId <= 0) return probes;
+
+            var urls = new List<string>();
+            if (!string.IsNullOrWhiteSpace(extraTemplate) &&
+                extraTemplate.IndexOf(AppIdToken, StringComparison.Ordinal) >= 0)
+            {
+                urls.Add(extraTemplate.Replace(AppIdToken, appId.ToString(CultureInfo.InvariantCulture)));
+            }
+            foreach (string url in DefaultUrls(appId))
+            {
+                if (!urls.Contains(url)) urls.Add(url);
+            }
+
+            for (int i = 0; i < urls.Count; i++) probes.Add(Probe(appId, urls[i], http));
+            return probes;
+        }
+
+        /// <summary>探一个源：404 记“没有”，能取到但没清单号记“空壳”，其余失败记“失败”。</summary>
+        public static SourceProbe Probe(int appId, string url, ILuaHttp http)
+        {
+            var probe = new SourceProbe
+            {
+                Url = url,
+                Host = HostOf(url),
+                Name = NameOf(url)
+            };
+
+            if (appId <= 0)
+            {
+                probe.State = SourceState.Failed;
+                probe.Message = "appid 要填正整数";
+                return probe;
+            }
+
+            string body;
+            string message;
+            if (!http.TryGet(url, out body, out message))
+            {
+                probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
+                probe.Message = message == "HTTP 404" ? "源上没有这个游戏" : message;
+                return probe;
+            }
+
+            if (!IsUsable(body, appId, out message))
+            {
+                probe.State = SourceState.Placeholder;
+                probe.Message = message;
+                return probe;
+            }
+
+            probe.State = SourceState.Found;
+            probe.Text = body;
+
+            LuaScript script;
+            string parseMessage;
+            probe.Message = LuaScript.TryParse(body, out script, out parseMessage)
+                ? script.Summary()
+                : "能取到";
+            return probe;
+        }
+
+        /// <summary>从指定源取（不自动换源）。用户选了哪个就只用哪个，失败就报失败。</summary>
+        public static LuaFetchResult FetchFrom(int appId, string url, string cacheDirectory, ILuaHttp http)
+        {
+            var result = new LuaFetchResult { AppId = appId };
+            if (appId <= 0)
+            {
+                result.Message = "appid 必须是大号的正整数";
+                return result;
+            }
+
+            string body;
+            string message;
+            if (!http.TryGet(url, out body, out message))
+            {
+                result.Message = NameOf(url) + "：" + message;
+                result.Tried.Add(HostOf(url) + "：" + message);
+                return result;
+            }
+
+            if (!IsUsable(body, appId, out message))
+            {
+                result.Message = NameOf(url) + "：" + message;
+                result.Tried.Add(HostOf(url) + "：" + message);
+                return result;
+            }
+
+            result.Ok = true;
+            result.Text = body;
+            result.Source = NameOf(url);
+            result.Tried.Add(HostOf(url) + "：已取到");
+            SaveCache(cacheDirectory, appId, body);
+            return result;
+        }
+
+        /// <summary>源的中文/短名，界面和日志里用它，不写整条 URL。</summary>
+        public static string NameOf(string url)
+        {
+            string host = HostOf(url).ToLowerInvariant();
+            if (host.IndexOf("maniluahub", StringComparison.Ordinal) >= 0) return "maniLuahub";
+            if (host.IndexOf("cf-manifest-hub", StringComparison.Ordinal) >= 0) return "cf-manifest-hub";
+            if (host.IndexOf("hubcapmanifest", StringComparison.Ordinal) >= 0) return "Hubcap（含清单）";
+            return host;
         }
 
         /// <summary>可用 = 能解析 + 有清单号 + appid 对得上（源会把 appid 当路径，仍校验一次防串号）。</summary>
