@@ -8,6 +8,7 @@ using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
 using SteamToolbox.Core.State;
+using SteamToolbox.Core.Switching;
 using SteamToolbox.UI.Pages;
 
 namespace SteamToolbox.UI
@@ -140,7 +141,12 @@ namespace SteamToolbox.UI
 
         private void BuildPages()
         {
-            _pages[0] = new HomePage(_view, delegate { Navigate(1); }, delegate { RunDiagnostics(false); }, delegate { RunDiagnostics(true); });
+            _pages[0] = new HomePage(
+                _view,
+                delegate { Navigate(1); },
+                delegate { RunDiagnostics(false); },
+                delegate { RunDiagnostics(true); },
+                ShowSwitchPreview);
             _pages[1] = new DiagnosticsPage(_view, RunDiagnostics);
             _pages[2] = new BackupPage(_view);
             _pages[3] = new LogPage(_view);
@@ -151,6 +157,20 @@ namespace SteamToolbox.UI
                 p.Visible = false;
                 _host.Controls.Add(p);
             }
+        }
+
+        private void ShowSwitchPreview(SwitchPreset preset)
+        {
+            // 本切片只生成纯数据计划；没有写入、移动、复制或进程操作。
+            // OST 源目录尚无设置入口（SettingsPage 明确不提供第三方工具路径），
+            // 因此先生成只读计划，由计划明确列出阻断和待确认项。
+            SwitchPlan plan = SwitchPlanBuilder.Build(
+                preset,
+                _settings.SteamRoot,
+                null,
+                new SwitchFileSystemProbe());
+            using (var dialog = new SwitchPreviewForm(plan))
+                dialog.ShowDialog(this);
         }
 
         private void Navigate(int index)

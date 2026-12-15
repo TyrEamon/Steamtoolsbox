@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Switching;
 
 namespace SteamToolbox.UI.Pages
 {
@@ -12,6 +13,7 @@ namespace SteamToolbox.UI.Pages
         private readonly Action _openDiagnostics;
         private readonly Action _runDefault;
         private readonly Action _runFull;
+        private readonly Action<SwitchPreset> _previewSwitch;
 
         private readonly Label _envProfile = Value();
         private readonly Label _envAccount = Value();
@@ -25,11 +27,22 @@ namespace SteamToolbox.UI.Pages
         private readonly FlowLayoutPanel _recent = new FlowLayoutPanel();
 
         public HomePage(SessionView view, Action openDiagnostics, Action runDefault, Action runFull)
+            : this(view, openDiagnostics, runDefault, runFull, null)
+        {
+        }
+
+        public HomePage(
+            SessionView view,
+            Action openDiagnostics,
+            Action runDefault,
+            Action runFull,
+            Action<SwitchPreset> previewSwitch)
         {
             _v = view;
             _openDiagnostics = openDiagnostics;
             _runDefault = runDefault;
             _runFull = runFull;
+            _previewSwitch = previewSwitch;
 
             var stack = new TableLayoutPanel
             {
@@ -99,7 +112,39 @@ namespace SteamToolbox.UI.Pages
             flow.Controls.Add(d2);
             flow.Controls.Add(d3);
             Body(p).Controls.Add(flow);
+
+            Body(p).Controls.Add(new Label
+            {
+                Text = "切换预览（只读，不执行）",
+                Font = Theme.Body,
+                ForeColor = Theme.TextSub,
+                AutoSize = true,
+                Margin = new Padding(0, 10, 0, 4)
+            });
+            var preview = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                WrapContents = true,
+                Margin = new Padding(0)
+            };
+            preview.Controls.Add(PreviewButton("预览切换：大号", SwitchPreset.Main));
+            preview.Controls.Add(PreviewButton("预览切换：小号-ST", SwitchPreset.AltSt));
+            preview.Controls.Add(PreviewButton("预览切换：小号-OST", SwitchPreset.AltOst));
+            Body(p).Controls.Add(preview);
             return p;
+        }
+
+        private FlatButton PreviewButton(string text, SwitchPreset preset)
+        {
+            var button = new FlatButton
+            {
+                Text = text,
+                Width = 142,
+                Enabled = _previewSwitch != null
+            };
+            button.Click += delegate { if (_previewSwitch != null) _previewSwitch(preset); };
+            return button;
         }
 
         private Control RecentCard()
