@@ -86,7 +86,12 @@ jobs:
       - name: Build + 运行自检（通用测试）
         shell: pwsh
         run: |
-          dotnet build $env:SELFTEST -c Release -p:Version=${{ steps.version.outputs.semver }} -bl:selftest.binlog
+          dotnet build $env:SELFTEST -c Release `
+            -p:Version=${{ steps.version.outputs.semver }} `
+            -p:FileVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:AssemblyVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:ContinuousIntegrationBuild=true `
+            -bl:selftest.binlog
           $exe = Join-Path "tests\SteamToolbox.SelfTest\bin\Release\net48" "SteamToolbox.SelfTest.exe"
           if (-not (Test-Path $exe)) { throw "自检程序未生成: $exe" }
           & $exe
@@ -127,6 +132,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $exe = "src\SteamToolbox\bin\Release\net48\SteamToolbox.exe"
           if (-not (Test-Path $exe)) { throw "未生成 EXE: $exe" }
+          $expectedNumeric = "${{ steps.version.outputs.numeric }}.0"
+          $assemblyVersion = [System.Reflection.AssemblyName]::GetAssemblyName((Resolve-Path $exe)).Version.ToString()
+          $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe)).FileVersion
+          if ($assemblyVersion -ne $expectedNumeric -or $fileVersion -ne $expectedNumeric) {
+            throw "EXE 版本与发布版本不一致：assembly=$assemblyVersion file=$fileVersion expected=$expectedNumeric"
+          }
           Copy-Item $exe dist\SteamToolbox.exe -Force
 
           # 单 EXE 目标：不得出现运行时 DLL 依赖
