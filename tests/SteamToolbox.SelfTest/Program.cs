@@ -127,6 +127,8 @@ namespace SteamToolbox.SelfTest
 
             Check("SteamID64 被脱敏", !clean.Contains(fakeSteamId) && clean.Contains("<STEAMID64>"));
             Check("用户目录被脱敏", !clean.Contains("SomeUser") && clean.Contains("%USERPROFILE%"));
+            Check("单层绝对路径被脱敏", !Redactor.Clean(@"Steam root D:\steam").Contains(@"D:\steam"));
+            Check("多层绝对路径被脱敏", !Redactor.Clean(@"Backup E:\SteamToolbox\backups").Contains(@"E:\SteamToolbox"));
             Check("JWT 被脱敏", !clean.Contains(fakeJwt) && clean.Contains("<TOKEN>"));
             Check("普通文本保留", clean.Contains("account"));
 

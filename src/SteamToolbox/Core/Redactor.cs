@@ -12,7 +12,7 @@ namespace SteamToolbox.Core
     {
         private static readonly Regex SteamId64 = new Regex(@"\b7656\d{13}\b", RegexOptions.Compiled);
         private static readonly Regex UserProfile = new Regex(@"[A-Za-z]:\\Users\\[^\\\s""']+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:\\(?:[^\\\s""':]+\\){1,}", RegexOptions.Compiled);
+        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:\\[^\\\s""']+(?:\\[^\\\s""']+)*", RegexOptions.Compiled);
         private static readonly Regex Jwt = new Regex(@"eyJ[A-Za-z0-9_\-\.]{20,}", RegexOptions.Compiled);
         private static readonly Regex LongBlob = new Regex(@"\b[A-Za-z0-9+/=_\-]{40,}\b", RegexOptions.Compiled);
         private static readonly Regex AccountId = new Regex(@"\bAU[0-9]{6,}\b", RegexOptions.Compiled);
@@ -33,12 +33,7 @@ namespace SteamToolbox.Core
             s = SteamId64.Replace(s, "<STEAMID64>");
             s = Jwt.Replace(s, "<TOKEN>");
             s = UserProfile.Replace(s, @"%USERPROFILE%");
-            s = DrivePath.Replace(s, m =>
-            {
-                // 只替换绝对路径前缀，保留尾部文件名便于排查
-                string tail = m.Value.Substring(m.Value.LastIndexOf('\\', m.Value.Length - 2) + 1);
-                return "<PATH>\\" + tail;
-            });
+            s = DrivePath.Replace(s, "<PATH>");
             s = AccountId.Replace(s, "<ACCOUNT_ID>");
             s = LongBlob.Replace(s, "<BLOB>");
 
