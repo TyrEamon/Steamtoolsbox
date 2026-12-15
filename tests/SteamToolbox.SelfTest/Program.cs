@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
@@ -12,8 +15,8 @@ namespace SteamToolbox.SelfTest
 {
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
-    /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / 卷空间），不触碰真实 Steam 目录；
-    /// K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
+    /// K1/K2/K3/C1/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -46,6 +49,7 @@ namespace SteamToolbox.SelfTest
             K3ProbeChecks();
             ConfigFileProbeChecks();
             DirectoryCountProbeChecks();
+            LandingDirectoryProbeChecks();
             StorageSpaceProbeChecks();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
@@ -65,13 +69,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后 fixture 树不变",
+                Check("K1/K2/K3/C1/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("K1/K2/K3/C1/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -795,6 +799,130 @@ namespace SteamToolbox.SelfTest
                 && !c6RootFile.Count.HasValue);
         }
 
+        private static void LandingDirectoryProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            string validRoot = Path.Combine(fixtures, "c1c4-valid");
+
+            CheckItem valid = LandingDirectoryProbe.ProbeS1(validRoot);
+            Check("S1 虚构 fixture 目录结果已确定且证据为 Inferred",
+                (valid.Result == CheckResult.Present || valid.Result == CheckResult.Absent)
+                && valid.Evi == Evidence.Inferred
+                && valid.Expected == null
+                && valid.Basis.Contains("目录存在"));
+            Check("S1 依据不含路径/SID/用户名/异常原文",
+                valid.Basis.IndexOf(validRoot, StringComparison.OrdinalIgnoreCase) < 0
+                && valid.Basis.IndexOf("S-1-", StringComparison.Ordinal) < 0
+                && (Environment.UserName.Length == 0
+                    || valid.Basis.IndexOf(Environment.UserName, StringComparison.OrdinalIgnoreCase) < 0)
+                && valid.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0);
+
+            CheckItem missing = LandingDirectoryProbe.ProbeS1(
+                Path.Combine(fixtures, "c1-missing-root"));
+            Check("S1 根缺失 -> Absent/Inferred",
+                missing.Result == CheckResult.Absent
+                && missing.Evi == Evidence.Inferred
+                && missing.Basis.Contains("目录不存在"));
+
+            CheckItem file = LandingDirectoryProbe.ProbeS1(
+                Path.Combine(fixtures, "k1-present", "XInput1_4.dll"));
+            Check("S1 同名文件 -> Absent/Inferred",
+                file.Result == CheckResult.Absent
+                && file.Evi == Evidence.Inferred
+                && file.Basis.Contains("不是目录"));
+
+            CheckItem empty = LandingDirectoryProbe.ProbeS1(string.Empty);
+            Check("S1 空根 -> Unknown/Unknown",
+                empty.Result == CheckResult.Unknown
+                && empty.Evi == Evidence.Unknown);
+
+            CheckItem invalid = LandingDirectoryProbe.ProbeS1("C:\\bad\0path");
+            Check("S1 非法路径 -> Unknown/Unknown",
+                invalid.Result == CheckResult.Unknown
+                && invalid.Evi == Evidence.Unknown);
+
+            string tempRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxS1-" + Guid.NewGuid().ToString("N"));
+            string allowed = Path.Combine(tempRoot, "allowed");
+            Directory.CreateDirectory(allowed);
+            Check("S1 temp ACL 允许当前用户写入", TryAddCurrentUserAllow(allowed));
+            SortedDictionary<string, FixtureEntry> before = CaptureFixtureTree(tempRoot);
+            CheckItem allowedItem = LandingDirectoryProbe.ProbeS1(allowed);
+            SortedDictionary<string, FixtureEntry> after = CaptureFixtureTree(tempRoot);
+            Check("S1 temp 普通目录 ACL 推断可写",
+                allowedItem.Result == CheckResult.Present
+                && allowedItem.Evi == Evidence.Inferred
+                && allowedItem.Basis.Contains("可写"));
+            string allowedDiff = CompareFixtureSnapshots(before, after);
+            Check("S1 temp 目录探测前后快照不变", allowedDiff == null, allowedDiff);
+
+            string target = Path.Combine(tempRoot, "reparse-target");
+            string link = Path.Combine(tempRoot, "reparse-link");
+            Directory.CreateDirectory(target);
+            if (TryCreateJunction(link, target))
+            {
+                SortedDictionary<string, FixtureEntry> beforeReparse =
+                    CaptureFixtureTree(tempRoot);
+                CheckItem reparse = LandingDirectoryProbe.ProbeS1(link);
+                SortedDictionary<string, FixtureEntry> afterReparse =
+                    CaptureFixtureTree(tempRoot);
+                Check("S1 reparse 点 -> Unknown/Unknown",
+                    reparse.Result == CheckResult.Unknown
+                    && reparse.Evi == Evidence.Unknown
+                    && reparse.Basis.Contains("重解析点"));
+                string reparseDiff = CompareFixtureSnapshots(beforeReparse, afterReparse);
+                Check("S1 reparse 点探测前后快照不变", reparseDiff == null, reparseDiff);
+            }
+        }
+
+        private static bool TryAddCurrentUserAllow(string path)
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    if (identity == null || identity.User == null) return false;
+                    DirectorySecurity security = Directory.GetAccessControl(path);
+                    security.AddAccessRule(new FileSystemAccessRule(
+                        identity.User,
+                        FileSystemRights.FullControl,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                        PropagationFlags.None,
+                        AccessControlType.Allow));
+                    Directory.SetAccessControl(path, security);
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private static bool TryCreateJunction(string link, string target)
+        {
+            try
+            {
+                var start = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c mklink /J \"" + link + "\" \"" + target + "\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                using (Process process = Process.Start(start))
+                {
+                    if (process == null) return false;
+                    process.WaitForExit();
+                    return process.ExitCode == 0;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static void StorageSpaceProbeChecks()
         {
             string fixtures = FixtureRoot();
@@ -887,6 +1015,7 @@ namespace SteamToolbox.SelfTest
             const string expectedOrder =
                 "P1,P2,P3,K1,K2,K3,K4,E1,E2,E3,C1,C2,C3,C4,C5,C6,A1,A2,A3,S1,S2,S3";
             string root = Path.Combine(FixtureRoot(), "c1c4-valid");
+            CheckItem directS1 = LandingDirectoryProbe.ProbeS1(root);
 
             var catalog = DiagnosticCatalog.Items;
             int catalogKeys = 0;
@@ -903,8 +1032,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 8 真实探测 / 14 占位",
-                catalogReal == 8 && catalog.Count - catalogReal == 14);
+            Check("Catalog 9 真实探测 / 13 占位",
+                catalogReal == 9 && catalog.Count - catalogReal == 13);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -916,9 +1045,9 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 7 项实际执行 / 15 项占位",
-                defaultExecuted == 7 && defaultPlaceholders == 15
-                && run.Items.Count - defaultUnresolved == 7);
+            Check("Runner default 8 项实际执行 / 14 项占位",
+                defaultExecuted == 8 && defaultPlaceholders == 14
+                && run.Items.Count - defaultUnresolved == 8);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -941,10 +1070,11 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 11 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 11);
+            Check("Runner default 其余 10 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 10);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
             CheckItem runnerC4 = FindItem(run.Items, "C4");
+            CheckItem runnerS1 = FindItem(run.Items, "S1");
             CheckItem runnerS2 = FindItem(run.Items, "S2");
             Check("Runner default C1/C3/C4/S2 已接入真实探测",
                 runnerC1 != null && runnerC3 != null && runnerC4 != null
@@ -958,6 +1088,12 @@ namespace SteamToolbox.SelfTest
                 && runnerS2.Result == CheckResult.Present
                 && runnerS2.Evi == Evidence.Verified
                 && runnerS2.Basis.Contains("字节"));
+            Check("Runner default S1 已接入且依据无路径",
+                runnerS1 != null
+                && runnerS1.Result == directS1.Result
+                && runnerS1.Evi == Evidence.Inferred
+                && runnerS1.Basis.Contains("目录存在")
+                && runnerS1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             Check("Runner default S2 强类型数值为已知非负值",
                 run.S2FreeBytes.HasValue && run.S2FreeBytes.Value >= 0);
             Check("Runner default C3 强类型计数为 0", run.C3Count == 0);
@@ -978,11 +1114,11 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 8 项实际执行 / 14 项占位",
-                fullExecuted == 8 && fullPlaceholders == 14
-                && full.Items.Count - fullUnresolved == 8);
-            Check("Runner full 14 项占位 Unknown",
-                CountResult(full.Items, CheckResult.Unknown) == 14);
+            Check("Runner full 9 项实际执行 / 13 项占位",
+                fullExecuted == 9 && fullPlaceholders == 13
+                && full.Items.Count - fullUnresolved == 9);
+            Check("Runner full 13 项占位 Unknown",
+                CountResult(full.Items, CheckResult.Unknown) == 13);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));
@@ -991,6 +1127,7 @@ namespace SteamToolbox.SelfTest
                 full.K3PairState == K3PairState.BothAbsent);
             CheckItem fullC3 = FindItem(full.Items, "C3");
             CheckItem fullC6 = FindItem(full.Items, "C6");
+            CheckItem fullS1 = FindItem(full.Items, "S1");
             CheckItem fullS2 = FindItem(full.Items, "S2");
             Check("Runner full C3/C6/S2 已实际探测",
                 fullC3 != null && fullC6 != null && fullS2 != null
@@ -1001,6 +1138,12 @@ namespace SteamToolbox.SelfTest
                 && fullS2.Result == CheckResult.Present
                 && fullS2.Evi == Evidence.Verified
                 && fullS2.Basis.Contains("字节"));
+            Check("Runner full S1 已接入且依据无路径",
+                fullS1 != null
+                && fullS1.Result == directS1.Result
+                && fullS1.Evi == Evidence.Inferred
+                && fullS1.Basis.Contains("目录存在")
+                && fullS1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             Check("Runner full S2 强类型数值为已知非负值",
                 full.S2FreeBytes.HasValue && full.S2FreeBytes.Value >= 0);
             Check("Runner full C3/C6 强类型计数均为 0",

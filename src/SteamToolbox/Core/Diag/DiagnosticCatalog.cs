@@ -14,6 +14,7 @@ namespace SteamToolbox.Core.Diag
         C3,
         C4,
         C6,
+        S1,
         S2
     }
 
@@ -90,7 +91,7 @@ namespace SteamToolbox.Core.Diag
                 new DiagnosticDefinition("A3", "最近登录时间", GAccount, false, false, DiagnosticProbeKind.None),
 
                 // D6 落盘安全
-                new DiagnosticDefinition("S1", "落点目录存在性与可写性", GStorage, false, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("S1", "落点目录存在性与可写性", GStorage, false, false, DiagnosticProbeKind.S1),
                 new DiagnosticDefinition("S2", "目标盘剩余空间", GStorage, false, false, DiagnosticProbeKind.S2),
                 new DiagnosticDefinition("S3", "备份暂存区条目数与占用", GStorage, false, false, DiagnosticProbeKind.None)
             });

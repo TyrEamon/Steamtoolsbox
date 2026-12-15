@@ -92,6 +92,13 @@ namespace SteamToolbox.SelfTest
             Program.Check("ACL 对当前用户显式 Deny 写入/创建/删除",
                 HasDirectoryDeny(steam, user));
 
+            CheckItem s1Denied = LandingDirectoryProbe.ProbeS1(steam);
+            Program.Check("ACL 显式拒绝写时 S1 为 Absent/Inferred 且依据不可写",
+                s1Denied.Result == CheckResult.Absent
+                && s1Denied.Evi == Evidence.Inferred
+                && s1Denied.Basis.Contains("不可写")
+                && s1Denied.Basis.IndexOf(steam, StringComparison.OrdinalIgnoreCase) < 0);
+
             bool writeDenied = false;
             string probe = Path.Combine(steam, "acl-write-probe.tmp");
             try
