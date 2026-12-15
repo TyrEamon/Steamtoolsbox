@@ -4,6 +4,7 @@ using System.IO;
 using System.Security;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
 
