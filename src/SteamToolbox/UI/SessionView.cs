@@ -12,6 +12,7 @@ namespace SteamToolbox.UI
         public OpLog Log;
         public List<CheckItem> Items;
         public long? S2FreeBytes;
+        public DateTimeOffset? A3LatestUtc;
         public VerdictSummary Verdict;
         public string ProfileName;
         public string DiagnosticRoot;
@@ -21,6 +22,12 @@ namespace SteamToolbox.UI
         public string ResultText(CheckItem item)
         {
             if (item.App == Applicability.NotApplicable) return "—";
+            if (item.Id == "A3" && item.Result == CheckResult.Present
+                && item.Evi == Evidence.Verified && A3LatestUtc.HasValue)
+            {
+                return A3LatestUtc.Value.ToLocalTime()
+                    .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
             if (item.Id == "S2" && item.Result == CheckResult.Present
                 && S2FreeBytes.HasValue)
             {
@@ -34,6 +41,23 @@ namespace SteamToolbox.UI
                 return bytes.ToString(CultureInfo.InvariantCulture) + " B";
             }
             return CheckItem.ResultText(item.Result);
+        }
+
+        /// <summary>
+        /// E1 的首页摘要只回答“已知目标模块是否来自所选根”，不推断整体安全或 E2 一致。
+        /// </summary>
+        public string LoadedModuleSummary(CheckItem item)
+        {
+            if (item == null) return "未知（尚无加载结果）";
+            if (item.App == Applicability.NotApplicable) return "不适用（Steam 未运行）";
+            if (item.Result == CheckResult.Pending) return "检测中";
+            if (item.Result == CheckResult.Unknown || item.Evi != Evidence.Verified)
+                return "未知（模块来源无法确认）";
+            if (item.Result == CheckResult.Present)
+                return "命中：已知目标模块来自所选 Steam 根";
+            if (item.Result == CheckResult.Absent)
+                return "未命中：未发现已知目标模块来自所选 Steam 根";
+            return "未知（模块来源无法确认）";
         }
     }
 }

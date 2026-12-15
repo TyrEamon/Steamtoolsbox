@@ -11,6 +11,7 @@ using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
 using SteamToolbox.Data;
+using SteamToolbox.UI;
 
 namespace SteamToolbox.SelfTest
 {
@@ -33,6 +34,7 @@ namespace SteamToolbox.SelfTest
             RedactionRules();
             OpLogTailRedactionChecks();
             MockSampleShape();
+            SessionViewProjectionChecks();
 
             string fixtureRoot = FixtureRoot();
             SortedDictionary<string, FixtureEntry> before = null;
@@ -278,6 +280,75 @@ namespace SteamToolbox.SelfTest
             Check("慢项完成后仍为 L4", after.Level == VerdictLevel.L4);
             Check("虚构样本含 1 项偏离", after.Deviations == 1);
             Check("虚构样本保留 1 项未知（只读不写探测）", after.UnknownIds.Count == 1);
+        }
+
+        private static void SessionViewProjectionChecks()
+        {
+            var view = new SessionView();
+            var utc = new DateTimeOffset(2024, 3, 4, 5, 6, 7, TimeSpan.Zero);
+            string expectedDate = utc.ToLocalTime()
+                .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+            var a3 = It("A3", false, CheckResult.Present, null, Evidence.Verified);
+            view.A3LatestUtc = utc;
+            Check("SessionView A3 Present/Verified 显示本地日期",
+                view.ResultText(a3) == expectedDate);
+
+            var a3Absent = It("A3", false, CheckResult.Absent, null, Evidence.Verified);
+            Check("SessionView A3 非 Present 不显示时间",
+                view.ResultText(a3Absent) == "不存在");
+
+            var a3Unknown = It("A3", false, CheckResult.Unknown, null, Evidence.Unknown);
+            Check("SessionView A3 Unknown 不显示时间",
+                view.ResultText(a3Unknown) == "未知");
+
+            view.A3LatestUtc = null;
+            Check("SessionView A3 Present 未提供时间回退存在",
+                view.ResultText(a3) == "存在");
+
+            view.A3LatestUtc = utc;
+            var a3Inferred = It("A3", false, CheckResult.Present, null, Evidence.Inferred);
+            Check("SessionView A3 非 Verified 不使用时间",
+                view.ResultText(a3Inferred) == "存在");
+
+            var a3NotApplicable = It("A3", false, CheckResult.Present, null, Evidence.Verified);
+            a3NotApplicable.App = Applicability.NotApplicable;
+            Check("SessionView A3 不适用 -> —",
+                view.ResultText(a3NotApplicable) == "—");
+
+            Check("SessionView E1 尚无结果 -> 未知",
+                view.LoadedModuleSummary(null) == "未知（尚无加载结果）");
+
+            var e1NotApplicable = It("E1", true, CheckResult.Unknown, null, Evidence.Unknown);
+            e1NotApplicable.App = Applicability.NotApplicable;
+            Check("SessionView E1 未运行 -> 不适用",
+                view.LoadedModuleSummary(e1NotApplicable) == "不适用（Steam 未运行）");
+
+            var e1Unknown = It("E1", true, CheckResult.Unknown, null, Evidence.Unknown);
+            Check("SessionView E1 查询失败/模拟 -> 未知",
+                view.LoadedModuleSummary(e1Unknown) == "未知（模块来源无法确认）");
+
+            var e1Hit = It("E1", true, CheckResult.Present, null, Evidence.Verified);
+            Check("SessionView E1 命中只讲已知目标模块来自所选根",
+                view.LoadedModuleSummary(e1Hit) == "命中：已知目标模块来自所选 Steam 根");
+
+            var e1Miss = It("E1", true, CheckResult.Absent, null, Evidence.Verified);
+            Check("SessionView E1 未命中只讲已知目标模块来源",
+                view.LoadedModuleSummary(e1Miss) == "未命中：未发现已知目标模块来自所选 Steam 根");
+
+            var e1Inferred = It("E1", true, CheckResult.Present, null, Evidence.Inferred);
+            Check("SessionView E1 非 Verified -> 未知",
+                view.LoadedModuleSummary(e1Inferred) == "未知（模块来源无法确认）");
+
+            var e1Pending = It("E1", true, CheckResult.Pending, null, Evidence.Unknown);
+            Check("SessionView E1 检测中",
+                view.LoadedModuleSummary(e1Pending) == "检测中");
+
+            string e1Text = view.LoadedModuleSummary(e1Hit) + view.LoadedModuleSummary(e1Miss);
+            Check("SessionView E1 摘要不声称安全/E2 一致/尚未接入",
+                e1Text.IndexOf("安全", StringComparison.Ordinal) < 0
+                && e1Text.IndexOf("一致", StringComparison.Ordinal) < 0
+                && e1Text.IndexOf("探测尚未接入", StringComparison.Ordinal) < 0);
         }
 
         private static void DiagnosticLogChecks()

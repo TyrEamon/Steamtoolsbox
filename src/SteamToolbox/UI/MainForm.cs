@@ -185,6 +185,7 @@ namespace SteamToolbox.UI
             _view.DiagnosticRoot = root;
             _view.Items = new List<CheckItem>();
             _view.S2FreeBytes = null;
+            _view.A3LatestUtc = null;
             foreach (var definition in DiagnosticCatalog.Items)
             {
                 var pending = new CheckItem(definition.Id, definition.Name, definition.Group, definition.Key);
@@ -209,6 +210,7 @@ namespace SteamToolbox.UI
                 if (IsDisposed || generation != _diagnosticGeneration) return;
                 _view.Items = run.Items;
                 _view.S2FreeBytes = run.S2FreeBytes;
+                _view.A3LatestUtc = run.A3LatestUtc;
                 _view.Verdict = VerdictEvaluator.Evaluate(run.Items);
                 _view.LatestDiagnosticLog = logPath;
                 _view.DiagnosticLogError = logError;
@@ -223,6 +225,7 @@ namespace SteamToolbox.UI
                     item.Result = CheckResult.Unknown;
                     item.Basis = "诊断中断：" + ex.GetType().Name;
                 }
+                _view.A3LatestUtc = null;
                 _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
                 _status.Text = "诊断未完成，请查看详情。";
                 RefreshAll();

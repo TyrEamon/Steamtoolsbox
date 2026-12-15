@@ -117,7 +117,7 @@ namespace SteamToolbox.UI.Pages
         {
             _envProfile.Text = _v.ProfileName ?? "（未设置）";
             _envAccount.Text = "当前身份未知（身份探测尚未接入）";
-            _envLoaded.Text = "未知（加载态探测尚未接入）";
+            _envLoaded.Text = _v.LoadedModuleSummary(Find("E1"));
 
             var k1 = Find("K1");
             var k2 = Find("K2");
