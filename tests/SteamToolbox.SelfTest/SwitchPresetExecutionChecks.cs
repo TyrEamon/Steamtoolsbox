@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -425,7 +425,7 @@ namespace SteamToolbox.SelfTest
                 && BytesEqual(originalConfig, File.ReadAllBytes(fixture.ConfigVdf)));
 
             File.WriteAllBytes(Path.Combine(fixture.SteamRoot, "steam.exe"), Utf8("fictional steam\r\n"));
-            SwitchExecutionResult main = ExecuteReal(SwitchPreset.Main, fixture, "76561190000000000");
+            SwitchExecutionResult main = ExecuteReal(SwitchPreset.Main, fixture, "42424242424242424");
             check("真实切换：大号提交并保存小号配置快照",
                 main.Status == SwitchExecutionStatus.Committed
                 && File.Exists(snapshot)
@@ -438,7 +438,7 @@ namespace SteamToolbox.SelfTest
             File.WriteAllText(
                 fixture.ParkLua,
                 "addappid(480)\r\nsetManifestid(480, \"480_1\", 123456)\r\n");
-            SwitchExecutionResult small = ExecuteReal(SwitchPreset.AltSt, fixture, "76561190000000000");
+            SwitchExecutionResult small = ExecuteReal(SwitchPreset.AltSt, fixture, "42424242424242424");
             check("真实切换：小号用快照复原 config.vdf",
                 small.Status == SwitchExecutionStatus.Committed
                 && BytesEqual(originalConfig, File.ReadAllBytes(fixture.ConfigVdf)));
@@ -473,17 +473,17 @@ namespace SteamToolbox.SelfTest
                 Path.Combine(fresh.SteamRoot, "config", "loginusers.vdf"),
                 "\"users\"\r\n"
                 + "{\r\n"
-                + "\t\"76561190000000001\"\r\n"
+                + "\t\"42424242424242421\"\r\n"
                 + "\t{\r\n"
                 + "\t\t\"AutoLogin\"\t\t\"1\"\r\n"
                 + "\t}\r\n"
-                + "\t\"76561190000000002\"\r\n"
+                + "\t\"42424242424242422\"\r\n"
                 + "\t{\r\n"
                 + "\t\t\"AutoLogin\"\t\t\"0\"\r\n"
                 + "\t}\r\n"
                 + "}\r\n");
             byte[] beforeFresh = File.ReadAllBytes(fresh.ConfigVdf);
-            SwitchExecutionResult freshResult = ExecuteReal(SwitchPreset.Main, fresh, "76561190000000002");
+            SwitchExecutionResult freshResult = ExecuteReal(SwitchPreset.Main, fresh, "42424242424242422");
             check("真实切换：没有小号快照且当前在线是大号时拒绝，并提示先登小号",
                 freshResult.Status == SwitchExecutionStatus.ConfigVdfFailed
                 && BytesEqual(beforeFresh, File.ReadAllBytes(fresh.ConfigVdf))
