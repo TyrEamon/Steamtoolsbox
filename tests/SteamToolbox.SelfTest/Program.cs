@@ -38,6 +38,7 @@ namespace SteamToolbox.SelfTest
             MockSampleShape();
             SessionViewProjectionChecks();
             SwitchPlanChecks.Run(Check);
+            SwitchExecutionChecks.Run(Check);
 
             string fixtureRoot = FixtureRoot();
             SortedDictionary<string, FixtureEntry> before = null;
