@@ -62,6 +62,8 @@ namespace SteamToolbox.UI.Pages
         private readonly Label _result = Theme.Sub(string.Empty);
         private readonly TextBox _hubKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
         private readonly FlatButton _saveKey = new FlatButton { Text = "保存", Width = 96 };
+        private readonly TextBox _tyCookie = new TextBox { Width = 260, UseSystemPasswordChar = true };
+        private readonly FlatButton _saveTy = new FlatButton { Text = "保存", Width = 96 };
         private readonly Label _quota = Theme.Sub(string.Empty);
 
         private string _text = string.Empty;
@@ -98,6 +100,7 @@ namespace SteamToolbox.UI.Pages
             _overwrite.CheckedChanged += delegate { Disarm(); };
             _appId.TextChanged += delegate { Disarm(); };
             _saveKey.Click += delegate { SaveHubcapKey(); };
+            _saveTy.Click += delegate { SaveTingyuCookie(); };
 
             var stack = new FlowLayoutPanel
             {
@@ -158,42 +161,60 @@ namespace SteamToolbox.UI.Pages
             rows.Controls.Add(RowLabel("Hubcap 密钥"), 0, 2);
             rows.Controls.Add(keyRow, 1, 2);
 
-            _quota.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 3);
-            rows.Controls.Add(_quota, 1, 3);
+            var tyRow = new TableLayoutPanel
+            {
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                BackColor = Theme.Card,
+                Margin = new Padding(0)
+            };
+            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 276f));
+            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116f));
+            _tyCookie.Dock = DockStyle.Fill;
+            tyRow.Controls.Add(_tyCookie, 0, 0);
+            tyRow.Controls.Add(_saveTy, 1, 0);
+            rows.Controls.Add(RowLabel("听雨 Cookie"), 0, 3);
+            rows.Controls.Add(tyRow, 1, 3);
 
-            rows.Controls.Add(RowLabel("写入后端"), 0, 4);
-            rows.Controls.Add(_backend, 1, 4);
+            _quota.MaximumSize = new Size(760, 0);
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 4);
+            rows.Controls.Add(_quota, 1, 4);
+
+            rows.Controls.Add(RowLabel("写入后端"), 0, 5);
+            rows.Controls.Add(_backend, 1, 5);
 
             _backendHint.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 5);
-            rows.Controls.Add(_backendHint, 1, 5);
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 6);
+            rows.Controls.Add(_backendHint, 1, 6);
 
-            rows.Controls.Add(RowLabel("预览"), 0, 6);
-            rows.Controls.Add(_preview, 1, 6);
+            rows.Controls.Add(RowLabel("预览"), 0, 7);
+            rows.Controls.Add(_preview, 1, 7);
 
             _info.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 7);
-            rows.Controls.Add(_info, 1, 7);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 8);
-            rows.Controls.Add(_overwrite, 1, 8);
+            rows.Controls.Add(_info, 1, 8);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 9);
+            rows.Controls.Add(_overwrite, 1, 9);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card };
             buttons.Controls.Add(_write);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 9);
-            rows.Controls.Add(buttons, 1, 9);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 10);
-            rows.Controls.Add(_warn, 1, 10);
+            rows.Controls.Add(buttons, 1, 10);
 
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 11);
-            rows.Controls.Add(_result, 1, 11);
+            rows.Controls.Add(_warn, 1, 11);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 12);
+            rows.Controls.Add(_result, 1, 12);
 
             stack.Controls.Add(rows);
 
             var tip = Theme.Sub(
-                "流程：填 appid → 点「查各源」。免费的 maniLuahub、cf-manifest-hub 一次全问一遍；填了密钥还会免费查一次 Hubcap 的 /api/v1/status"
+                "流程：填 appid → 点「查各源」。免费的 maniLuahub、cf-manifest-hub 一次全问一遍；听雨的蛙云清单要 Steam 登录，"
+                + "把浏览器里那整串 Cookie 贴到「听雨 Cookie」再存，列表里才会真去取（它还要过 Cloudflare，UA 得装成浏览器）。"
+                + "填了密钥还会免费查一次 Hubcap 的 /api/v1/status"
                 + "（这个接口实测不计额度）。列表里写清每家「有 / 空壳 / 没有 / 失败」，一次就能看出谁有。"
                 + "点一行选中你要的源，再点「从选中源取」。选 lua 源时正文在查询阶段就到手了，不会再发请求、不花额度；"
                 + "只有选 Hubcap 才是真取包，花 1 次额度（那家给的是带对应版清单的整包）。"
@@ -212,6 +233,8 @@ namespace SteamToolbox.UI.Pages
             {
                 string saved = _v.Settings.HubcapKey ?? string.Empty;
                 if (!_hubKey.Focused) _hubKey.Text = saved;
+                string cookie = _v.Settings.TingyuCookie ?? string.Empty;
+                if (!_tyCookie.Focused) _tyCookie.Text = cookie;
             }
             RefreshBackendHint();
             RefreshQuota();
@@ -228,6 +251,19 @@ namespace SteamToolbox.UI.Pages
                 ? "已清空密钥：只用免费的公开源（maniLuahub / cf-manifest-hub）。"
                 : "密钥已存到本机设置文件（不会随程序或日志发出）。";
             RefreshQuota();
+        }
+
+        /// <summary>听雨的 lua 要 Steam 登录态；Cookie 只从本机设置读，也只发给听雨的域名。</summary>
+        private void SaveTingyuCookie()
+        {
+            if (_v.Settings == null) return;
+            _v.Settings.TingyuCookie = _tyCookie.Text.Trim();
+            _v.Settings.Save();
+            _result.ForeColor = Theme.Ok;
+            _result.Text = _tyCookie.Text.Trim().Length == 0
+                ? "已清空听雨 Cookie：那一家在列表里会显示「要登录」。"
+                : "听雨 Cookie 已存到本机设置文件（只在取听雨的源时带上，不发给别家）。";
+            Disarm();
         }
 
         /// <summary>顺带看一眼今日额度；失败不打扰，只在标签上写一行。</summary>
@@ -372,6 +408,7 @@ namespace SteamToolbox.UI.Pages
             if (!TryReadAppId(out appId)) return;
 
             string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
+            string cookie = (_v.Settings.TingyuCookie ?? string.Empty).Trim();
             ResetFetchState(appId);
             _fetch.Enabled = false;
             _fetchHub.Enabled = false;
@@ -391,7 +428,7 @@ namespace SteamToolbox.UI.Pages
             Task.Run(delegate
             {
                 var http = new SystemProxyHttp();
-                List<SourceProbe> probes = LuaFetcher.ProbeAll(appId, http, string.Empty);
+                List<SourceProbe> probes = LuaFetcher.ProbeAll(appId, http, string.Empty, cookie);
 
                 HubcapStatus status = null;
                 string statusMessage = string.Empty;

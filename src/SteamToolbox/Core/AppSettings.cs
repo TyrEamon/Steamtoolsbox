@@ -29,6 +29,9 @@ namespace SteamToolbox.Core
 
         /// <summary>Hubcap Manifest 的 API 密钥。只落在本机 settings.ini，绝不进仓库。</summary>
         public string HubcapKey;
+
+        /// <summary>听雨的蛙云清单要 Steam 登录，这里存用户从浏览器复制来的 Cookie。只落本机。</summary>
+        public string TingyuCookie;
         public bool StopSteamBeforeSwitch = true;
         public bool LaunchAfterSwitch = true;
 
@@ -79,6 +82,7 @@ namespace SteamToolbox.Core
                         case "ostsourceroot": s.OstSourceRoot = v; break;
                         case "smallaccountid": s.SmallAccountId = v; break;
                         case "hubcapkey": s.HubcapKey = v; break;
+                        case "tingyucookie": s.TingyuCookie = v; break;
                         case "stopsteambeforeswitch": s.StopSteamBeforeSwitch = ParseBool(v, true); break;
                         case "launchafterswitch": s.LaunchAfterSwitch = ParseBool(v, true); break;
                     }
@@ -107,6 +111,7 @@ namespace SteamToolbox.Core
                 sb.AppendLine("ostsourceroot=" + (OstSourceRoot ?? string.Empty));
                 sb.AppendLine("smallaccountid=" + (SmallAccountId ?? string.Empty));
                 sb.AppendLine("hubcapkey=" + (HubcapKey ?? string.Empty));
+                sb.AppendLine("tingyucookie=" + (TingyuCookie ?? string.Empty));
                 sb.AppendLine("stopsteambeforeswitch=" + (StopSteamBeforeSwitch ? "1" : "0"));
                 sb.AppendLine("launchafterswitch=" + (LaunchAfterSwitch ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);

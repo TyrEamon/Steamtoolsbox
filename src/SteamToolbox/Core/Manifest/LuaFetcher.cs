@@ -18,6 +18,9 @@ namespace SteamToolbox.Core.Manifest
 
         /// <summary>带 Bearer 的取文本（hubcap 的额度接口要密钥）。</summary>
         bool TryGetWithBearer(string url, string bearer, out string body, out string message);
+
+        /// <summary>带 Cookie 的取文本（听雨那类要 Steam 登录的站，顺带过 Cloudflare）。</summary>
+        bool TryGetWithCookie(string url, string cookie, out string body, out string message);
     }
 
     /// <summary>
@@ -26,6 +29,10 @@ namespace SteamToolbox.Core.Manifest
     /// </summary>
     public sealed class SystemProxyHttp : ILuaHttp
     {
+        /// <summary>带 Cookie 的请求要伪装成浏览器，否则 Cloudflare 直接 403。</summary>
+        public const string BrowserUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
         private static bool _tlsReady;
         private readonly int _timeoutMs;
 
@@ -40,15 +47,20 @@ namespace SteamToolbox.Core.Manifest
 
         public bool TryGet(string url, out string body, out string message)
         {
-            return TryGetCore(url, null, out body, out message);
+            return TryGetCore(url, null, null, out body, out message);
         }
 
         public bool TryGetWithBearer(string url, string bearer, out string body, out string message)
         {
-            return TryGetCore(url, bearer, out body, out message);
+            return TryGetCore(url, bearer, null, out body, out message);
         }
 
-        private bool TryGetCore(string url, string bearer, out string body, out string message)
+        public bool TryGetWithCookie(string url, string cookie, out string body, out string message)
+        {
+            return TryGetCore(url, null, cookie, out body, out message);
+        }
+
+        private bool TryGetCore(string url, string bearer, string cookie, out string body, out string message)
         {
             body = string.Empty;
             message = string.Empty;
@@ -59,13 +71,18 @@ namespace SteamToolbox.Core.Manifest
                 request.Method = "GET";
                 request.Timeout = _timeoutMs;
                 request.ReadWriteTimeout = _timeoutMs;
-                request.UserAgent = "SteamToolbox/1.0";
+                request.UserAgent = string.IsNullOrWhiteSpace(cookie) ? "SteamToolbox/1.0" : BrowserUserAgent;
                 request.Accept = "text/plain,*/*";
                 request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                 request.Proxy = ResolveProxy();
                 if (!string.IsNullOrWhiteSpace(bearer))
                 {
                     request.Headers["Authorization"] = "Bearer " + bearer.Trim();
+                }
+
+                if (!string.IsNullOrWhiteSpace(cookie))
+                {
+                    request.Headers["Cookie"] = cookie.Trim();
                 }
 
                 using (var response = (HttpWebResponse)request.GetResponse())
@@ -227,6 +244,21 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>自定义源的 URL 模板，{appid} 会被替换。给自建镜像/内网源留的口子。</summary>
         public const string AppIdToken = "{appid}";
 
+        /// <summary>听雨的蛙云清单：站上那份 lua 要 Steam 登录，匿名只给 401。</summary>
+        public const string TingyuHost = "yun.liushuile.dpdns.org";
+
+        public static string TingyuUrl(int appId)
+        {
+            return "https://" + TingyuHost + "/api/lua/" + appId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>只有听雨的地址才带 Cookie，避免把登录态漏给别的源。</summary>
+        public static bool CarriesCookie(string url, string cookie)
+        {
+            if (string.IsNullOrWhiteSpace(cookie)) return false;
+            return HostOf(url).IndexOf("liushuile", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         public static string[] DefaultUrls(int appId)
         {
             string id = appId.ToString(CultureInfo.InvariantCulture);
@@ -301,6 +333,12 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>逐个源探一遍，给“查各源 → 选源取”用。只发查询请求，不改任何本地文件。</summary>
         public static List<SourceProbe> ProbeAll(int appId, ILuaHttp http, string extraTemplate)
         {
+            return ProbeAll(appId, http, extraTemplate, null);
+        }
+
+        /// <summary>同上，额外带上听雨（有 Cookie 时真去取，没有就明确标“要登录”）。</summary>
+        public static List<SourceProbe> ProbeAll(int appId, ILuaHttp http, string extraTemplate, string tingyuCookie)
+        {
             var probes = new List<SourceProbe>();
             if (appId <= 0) return probes;
 
@@ -314,13 +352,20 @@ namespace SteamToolbox.Core.Manifest
             {
                 if (!urls.Contains(url)) urls.Add(url);
             }
+            string tingyu = TingyuUrl(appId);
+            if (!urls.Contains(tingyu)) urls.Add(tingyu);
 
-            for (int i = 0; i < urls.Count; i++) probes.Add(Probe(appId, urls[i], http));
+            for (int i = 0; i < urls.Count; i++) probes.Add(Probe(appId, urls[i], http, tingyuCookie));
             return probes;
         }
 
         /// <summary>探一个源：404 记“没有”，能取到但没清单号记“空壳”，其余失败记“失败”。</summary>
         public static SourceProbe Probe(int appId, string url, ILuaHttp http)
+        {
+            return Probe(appId, url, http, null);
+        }
+
+        public static SourceProbe Probe(int appId, string url, ILuaHttp http, string cookie)
         {
             var probe = new SourceProbe
             {
@@ -336,12 +381,24 @@ namespace SteamToolbox.Core.Manifest
                 return probe;
             }
 
+            bool withCookie = CarriesCookie(url, cookie);
+            if (NameOf(url).StartsWith("听雨", StringComparison.Ordinal) && !withCookie)
+            {
+                probe.State = SourceState.Failed;
+                probe.Message = "要登录：把听雨的 Cookie 贴到上面那行再查";
+                return probe;
+            }
+
             string body;
             string message;
-            if (!http.TryGet(url, out body, out message))
+            bool ok = withCookie ? http.TryGetWithCookie(url, cookie, out body, out message) : http.TryGet(url, out body, out message);
+            if (!ok)
             {
                 probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
-                probe.Message = message == "HTTP 404" ? "源上没有这个游戏" : message;
+                if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
+                else if (message == "HTTP 401") probe.Message = withCookie ? "Cookie 过期了，重新贴一次" : "要登录（没带 Cookie）";
+                else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了（Cookie 要整串贴，含 cf_clearance）";
+                else probe.Message = message;
                 return probe;
             }
 
@@ -366,6 +423,11 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>从指定源取（不自动换源）。用户选了哪个就只用哪个，失败就报失败。</summary>
         public static LuaFetchResult FetchFrom(int appId, string url, string cacheDirectory, ILuaHttp http)
         {
+            return FetchFrom(appId, url, cacheDirectory, http, null);
+        }
+
+        public static LuaFetchResult FetchFrom(int appId, string url, string cacheDirectory, ILuaHttp http, string cookie)
+        {
             var result = new LuaFetchResult { AppId = appId };
             if (appId <= 0)
             {
@@ -375,7 +437,9 @@ namespace SteamToolbox.Core.Manifest
 
             string body;
             string message;
-            if (!http.TryGet(url, out body, out message))
+            bool withCookie = CarriesCookie(url, cookie);
+            bool ok = withCookie ? http.TryGetWithCookie(url, cookie, out body, out message) : http.TryGet(url, out body, out message);
+            if (!ok)
             {
                 result.Message = NameOf(url) + "：" + message;
                 result.Tried.Add(HostOf(url) + "：" + message);
@@ -403,6 +467,7 @@ namespace SteamToolbox.Core.Manifest
             string host = HostOf(url).ToLowerInvariant();
             if (host.IndexOf("maniluahub", StringComparison.Ordinal) >= 0) return "maniLuahub";
             if (host.IndexOf("cf-manifest-hub", StringComparison.Ordinal) >= 0) return "cf-manifest-hub";
+            if (host.IndexOf("liushuile", StringComparison.Ordinal) >= 0) return "听雨（蛙云）";
             if (host.IndexOf("hubcapmanifest", StringComparison.Ordinal) >= 0) return "Hubcap（含清单）";
             return host;
         }
