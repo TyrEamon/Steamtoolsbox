@@ -7,7 +7,7 @@ dist/
 .vs/
 
 # 运行数据（必须在仓库外，这里只做兜底）
-data/
+/data/
 logs/
 private/
 archive/
