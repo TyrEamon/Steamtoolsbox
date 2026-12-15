@@ -12,7 +12,8 @@ namespace SteamToolbox.Core
     {
         private static readonly Regex SteamId64 = new Regex(@"\b7656\d{13}\b", RegexOptions.Compiled);
         private static readonly Regex UserProfile = new Regex(@"[A-Za-z]:\\Users\\[^\\\s""']+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:\\[^\\\s""']+(?:\\[^\\\s""']+)*", RegexOptions.Compiled);
+        // 同时匹配普通 Windows 路径（单反斜杠）与 JSON 转义后的路径（双反斜杠）。
+        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:(?:\\{1,2}[^\\\s""']+)+\\{0,2}", RegexOptions.Compiled);
         private static readonly Regex Jwt = new Regex(@"eyJ[A-Za-z0-9_\-\.]{20,}", RegexOptions.Compiled);
         private static readonly Regex LongBlob = new Regex(@"\b[A-Za-z0-9+/=_\-]{40,}\b", RegexOptions.Compiled);
         private static readonly Regex AccountId = new Regex(@"\bAU[0-9]{6,}\b", RegexOptions.Compiled);

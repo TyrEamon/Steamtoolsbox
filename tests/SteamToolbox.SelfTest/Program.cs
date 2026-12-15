@@ -22,6 +22,7 @@ namespace SteamToolbox.SelfTest
             CompletenessVsConformance();
             NotApplicableNotPending();
             RedactionRules();
+            OpLogTailRedactionChecks();
             MockSampleShape();
             KernelFileProbeChecks();
             SettingsDefaults();
@@ -154,9 +155,48 @@ namespace SteamToolbox.SelfTest
             Check("JWT 被脱敏", !clean.Contains(fakeJwt) && clean.Contains("<TOKEN>"));
             Check("普通文本保留", clean.Contains("account"));
 
+            string mockNormal = @"Z:\MockSteam";
+            string mockJson = @"Z:\\MockSteam";
+            string cleanMockNormal = Redactor.Clean("path " + mockNormal);
+            string cleanMockJson = Redactor.Clean("path " + mockJson);
+            Check("虚构普通路径替换为 <PATH>", !cleanMockNormal.Contains(mockNormal) && cleanMockNormal.Contains("<PATH>"));
+            Check("虚构 JSON 转义路径替换为 <PATH>", !cleanMockJson.Contains(mockJson) && cleanMockJson.Contains("<PATH>"));
+            Check("重复脱敏不回退 <PATH> 标记", Redactor.Clean(cleanMockJson) == cleanMockJson);
+
+            string legacyJson = "{\"ts\":\"2026-01-02 03:04:05\",\"event\":\"diag.start\",\"path\":\"Z:\\\\MockSteam\"}";
+            string cleanLegacyJson = Redactor.Clean(legacyJson);
+            Check("JSON 行内路径脱敏后保留 ts/event", cleanLegacyJson.Contains("\"ts\":\"2026-01-02 03:04:05\"")
+                && cleanLegacyJson.Contains("\"event\":\"diag.start\"")
+                && cleanLegacyJson.Contains("\"path\":\"<PATH>\""));
+
             Redactor.AddSensitive("SomeAccountName");
             string c2 = Redactor.Clean("login SomeAccountName ok");
             Check("自定义敏感词被脱敏", c2.Contains("<REDACTED>") && !c2.Contains("SomeAccountName"));
+        }
+
+        private static void OpLogTailRedactionChecks()
+        {
+            string[] legacyLines =
+            {
+                "{\"ts\":\"2026-01-02 03:04:05\",\"event\":\"diag.start\",\"path\":\"Z:\\\\MockSteam\"}",
+                "{\"ts\":\"2026-01-02 03:05:06\",\"event\":\"diag.done\",\"path\":\"<PATH>\"}"
+            };
+            string[] lines = OpLog.RedactTailLines(legacyLines, 10);
+
+            Check("Tail 逻辑取到虚构旧日志两行", lines.Length == 2);
+            if (lines.Length != 2) return;
+
+            string legacy = lines[0];
+            Check("Tail 脱敏 JSON 转义路径且标记 <PATH>",
+                !legacy.Contains(@"Z:\\MockSteam") && !legacy.Contains(@"Z:\MockSteam") && legacy.Contains("<PATH>"));
+            Check("Tail 保留 ts/event 字段可解析",
+                legacy.Contains("\"ts\":\"2026-01-02 03:04:05\"") && legacy.Contains("\"event\":\"diag.start\""));
+            Check("Tail 保持 JSON 字段结构", legacy.Contains("\"path\":\"<PATH>\""));
+            Check("Tail 不改写已脱敏历史行",
+                lines[1].Contains("\"ts\":\"2026-01-02 03:05:06\"")
+                && lines[1].Contains("\"event\":\"diag.done\"")
+                && lines[1].Contains("\"path\":\"<PATH>\"")
+                && !lines[1].Contains("MockSteam"));
         }
 
         private static void MockSampleShape()

@@ -44,7 +44,18 @@ namespace SteamToolbox.Core
             }
         }
 
-        /// <summary>读最近 N 行（UI 只读展示用）。</summary>
+        /// <summary>从已读入的日志行取尾部并再次脱敏；只影响返回值，不修改源文件。</summary>
+        public static string[] RedactTailLines(string[] allLines, int maxLines)
+        {
+            if (allLines == null || maxLines <= 0) return new string[0];
+            int start = Math.Max(0, allLines.Length - maxLines);
+            var result = new string[allLines.Length - start];
+            for (int i = start; i < allLines.Length; i++)
+                result[i - start] = Redactor.Clean(allLines[i]);
+            return result;
+        }
+
+        /// <summary>读最近 N 行（UI 只读展示用），返回值再次脱敏以兼容旧日志。</summary>
         public string[] Tail(int maxLines)
         {
             lock (_gate)
@@ -53,10 +64,7 @@ namespace SteamToolbox.Core
                 {
                     if (!File.Exists(_file)) return new string[0];
                     var all = File.ReadAllLines(_file, Encoding.UTF8);
-                    int start = Math.Max(0, all.Length - maxLines);
-                    var result = new string[all.Length - start];
-                    Array.Copy(all, start, result, 0, result.Length);
-                    return result;
+                    return RedactTailLines(all, maxLines);
                 }
                 catch (Exception)
                 {
