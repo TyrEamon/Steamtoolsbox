@@ -78,12 +78,25 @@ namespace SteamToolbox.SelfTest
             Check("L4 记录偏离项", v.DeviationIds.Contains("K1"));
             Check("L4 完整性仍显示已核对", v.KeyChecked == 9 && v.KeyPending == 0);
             Check("L4 文案不得出现通过/一致", NoVerdictWord(v.Headline));
+            Check("L4 完整时结论不追加未检测", !v.Headline.Contains("另有") && !v.Headline.Contains("未能检测"));
 
             // 偏离 + 未确定并存：仍为 L4，且提示覆盖不完整
             items.Add(It("C2", true, CheckResult.Pending, CheckResult.Present, Evidence.Unknown));
             var both = VerdictEvaluator.Evaluate(items);
             Check("偏离优先于未确定（L4 > L3）", both.Level == VerdictLevel.L4);
             Check("L4 并存时提示覆盖不完整", both.Detail.Contains("未确定"));
+            Check("L4 + 关键项未确定：结论追加未检测计数", both.KeyPending == 1
+                && both.Headline.Contains("另有 1 项未能检测"));
+            Check("L4 未检测追加后仍无通过/一致", NoVerdictWord(both.Headline));
+
+            // 非关键项 Pending 不影响完整性，也不应计入结论追加计数
+            var nonKeyPending = new List<CheckItem>();
+            for (int i = 0; i < 8; i++) nonKeyPending.Add(It("K" + i, true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified));
+            nonKeyPending.Add(It("K1", true, CheckResult.Present, CheckResult.Absent, Evidence.Verified));
+            nonKeyPending.Add(It("K4", false, CheckResult.Pending, CheckResult.Absent, Evidence.Unknown));
+            var nonKeyVerdict = VerdictEvaluator.Evaluate(nonKeyPending);
+            Check("L4 + 非关键项 Pending 不追加未检测", nonKeyVerdict.Level == VerdictLevel.L4
+                && nonKeyVerdict.KeyPending == 0 && !nonKeyVerdict.Headline.Contains("另有"));
 
             // 空集合不抛
             var empty = VerdictEvaluator.Evaluate(null);

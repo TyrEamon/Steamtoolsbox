@@ -114,7 +114,10 @@ namespace SteamToolbox.Core
             switch (s.Level)
             {
                 case VerdictLevel.L4:
-                    return string.Format("发现 {0} 项偏离预期（{1}）", s.Deviations, Join(s.DeviationIds));
+                    var headline = string.Format("发现 {0} 项偏离预期（{1}）", s.Deviations, Join(s.DeviationIds));
+                    if (s.KeyPending > 0)
+                        headline += string.Format("；另有 {0} 项未能检测", s.KeyPending);
+                    return headline;
                 case VerdictLevel.L3:
                     return string.Format("无法判定：{0} 项未能确定（{1}）", s.KeyUnknownIds.Count, Join(s.KeyUnknownIds));
                 case VerdictLevel.L2:

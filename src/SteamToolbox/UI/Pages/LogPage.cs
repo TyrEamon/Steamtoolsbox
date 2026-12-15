@@ -97,6 +97,8 @@ namespace SteamToolbox.UI.Pages
                     sb.AppendLine();
                     sb.AppendLine("- " + v.Headline);
                     sb.AppendLine("- " + v.CompletenessText);
+                    sb.AppendLine("- " + v.ConformanceText);
+                    if (!string.IsNullOrEmpty(v.NotApplicableText)) sb.AppendLine("- " + v.NotApplicableText);
                     sb.AppendLine();
                 }
 
