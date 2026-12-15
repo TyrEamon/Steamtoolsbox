@@ -44,6 +44,10 @@ namespace SteamToolbox.UI.Pages
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150f));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
+            _steamRoot.Width = 500;
+            _dataRoot.Width = 500;
+            _backupRoot.Width = 500;
+
             AddRow(grid, "Steam 目录", _steamRoot);
             AddRow(grid, "数据根目录", _dataRoot);
             AddRow(grid, "备份根目录", _backupRoot);
@@ -112,14 +116,13 @@ namespace SteamToolbox.UI.Pages
             var p = new Panel
             {
                 Width = 880,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = 152,
                 BackColor = Theme.Card,
                 Padding = new Padding(16, 14, 16, 14),
                 Margin = new Padding(0),
                 BorderStyle = BorderStyle.FixedSingle
             };
-            var body = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            var body = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
 
             var asm = Assembly.GetExecutingAssembly();
             string ver = asm.GetName().Version.ToString();

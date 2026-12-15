@@ -71,10 +71,8 @@ namespace SteamToolbox.UI
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(16, 0, 0, 0)
             };
-            left.Controls.Add(brand);
-
-            // Dock.Top 按添加顺序自上而下排列，因此按 0..4 顺序添加
-            for (int i = 0; i < NavTitles.Length; i++)
+            // WinForms 将后加入的 Top 控件放在前面。
+            for (int i = NavTitles.Length - 1; i >= 0; i--)
             {
                 int index = i;
                 var b = new Button
@@ -94,8 +92,9 @@ namespace SteamToolbox.UI
                 b.FlatAppearance.BorderSize = 0;
                 b.Click += delegate { Navigate(index); };
                 left.Controls.Add(b);
-                _nav.Add(b);
+                _nav.Insert(0, b);
             }
+            left.Controls.Add(brand);
 
             _host.Dock = DockStyle.Fill;
             _host.BackColor = Theme.Bg;

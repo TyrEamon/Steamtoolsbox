@@ -197,8 +197,6 @@ namespace SteamToolbox.UI.Pages
                 BorderStyle = BorderStyle.FixedSingle
             };
             var h = new Label { Text = title, Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 8) };
-            p.Controls.Add(h);
-            // Dock.Top 需要反序堆叠，用填充容器接管后续控件
             var body = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
@@ -207,7 +205,8 @@ namespace SteamToolbox.UI.Pages
                 WrapContents = false,
                 Padding = new Padding(0, 6, 0, 0)
             };
-            p.Controls.Add(body);   // 顺序：标题在上，body 在下（Dock.Top 按 Controls 索引自上而下）
+            p.Controls.Add(body);
+            p.Controls.Add(h);
             p.Tag = body;
             return p;
         }

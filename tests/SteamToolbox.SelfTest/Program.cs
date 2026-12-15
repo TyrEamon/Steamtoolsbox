@@ -85,7 +85,7 @@ namespace SteamToolbox.SelfTest
 
             // 空集合不抛
             var empty = VerdictEvaluator.Evaluate(null);
-            Check("空集合安全", empty.Level == VerdictLevel.L1 && empty.KeyTotal == 0);
+            Check("空集合无法判定", empty.Level == VerdictLevel.L3 && empty.KeyTotal == 0);
         }
 
         private static void NotApplicableNotPending()
@@ -106,6 +106,14 @@ namespace SteamToolbox.SelfTest
             // 无期望 profile 时不判偏离
             var noExpected = It("K2", true, CheckResult.Present, null, Evidence.Verified);
             Check("缺少期望时不得判为偏离", noExpected.ConformanceKind == Conformance.Undetermined);
+            Check("缺少期望时不得声称一致", VerdictEvaluator.Evaluate(new List<CheckItem> { noExpected }).Level == VerdictLevel.L3);
+
+            var nonKeyInference = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("P1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified),
+                It("C5", false, CheckResult.Present, CheckResult.Present, Evidence.Inferred)
+            });
+            Check("非关键项推断不阻断 L1", nonKeyInference.Level == VerdictLevel.L1);
         }
 
         private static void RedactionRules()

@@ -23,9 +23,8 @@ namespace SteamToolbox.Core
         {
             get
             {
-                int determined = KeyChecked + KeyNotApplicable;
                 return string.Format("完整性 {0}/{1} 已核对（不适用 {2}，未确定 {3}）",
-                    determined, KeyTotal, KeyNotApplicable, KeyPending);
+                    KeyChecked, KeyTotal, KeyNotApplicable, KeyPending);
             }
         }
     }
@@ -55,15 +54,17 @@ namespace SteamToolbox.Core
                 }
 
                 if (it.Key) s.KeyChecked++;
-                if (it.Evi == Evidence.Inferred) s.Inferred++;
-                if (it.ConformanceKind == Conformance.Deviate)
+                if (it.Key && it.Evi == Evidence.Inferred) s.Inferred++;
+                if (it.Key && it.ConformanceKind == Conformance.Undetermined)
+                    s.UnknownIds.Add(it.Id);
+                if (it.Key && it.ConformanceKind == Conformance.Deviate)
                 {
                     s.Deviations++;
                     s.DeviationIds.Add(it.Id);
                 }
             }
 
-            bool complete = s.KeyPending == 0;
+            bool complete = s.KeyTotal > 0 && s.UnknownIds.Count == 0;
             bool allConform = s.Deviations == 0;
 
             if (!allConform) s.Level = VerdictLevel.L4;
