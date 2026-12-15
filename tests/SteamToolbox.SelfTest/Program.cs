@@ -65,6 +65,7 @@ namespace SteamToolbox.SelfTest
             BackupPageChecks.Run(Check);
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
+            ExpectedProfileChecks.Run(Check, fixtureRoot);
             DiagnosticLogChecks();
             RuntimePermissionChecks.Run();
 
@@ -290,6 +291,14 @@ namespace SteamToolbox.SelfTest
         private static void SessionViewProjectionChecks()
         {
             var view = new SessionView();
+            Check("SessionView 默认期望 profile 为未设置", view.ProfileName == "未设置");
+            view.ExpectedProfile = SteamToolbox.Core.State.ExpectedProfile.Main;
+            Check("SessionView 期望 profile 显示大号", view.ProfileName == "大号");
+            view.ProfileName = "小号-ST";
+            Check("SessionView 兼容旧 ProfileName 文本赋值",
+                view.ExpectedProfile == SteamToolbox.Core.State.ExpectedProfile.AltSt);
+            view.ExpectedProfile = SteamToolbox.Core.State.ExpectedProfile.Unset;
+
             var utc = new DateTimeOffset(2024, 3, 4, 5, 6, 7, TimeSpan.Zero);
             string expectedDate = utc.ToLocalTime()
                 .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

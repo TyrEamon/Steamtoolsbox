@@ -7,6 +7,7 @@ using System.Windows.Forms;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
+using SteamToolbox.Core.State;
 using SteamToolbox.UI.Pages;
 
 namespace SteamToolbox.UI
@@ -45,7 +46,7 @@ namespace SteamToolbox.UI
             _view.IsSimulation = !settings.PersistSettings;
             _view.SimulationSteamRoot = settings.SteamRoot;
             _view.SimulationBackupRoot = settings.ResolvedBackupRoot;
-            _view.ProfileName = "未设置";
+            _view.ReloadExpectedProfile();
             _view.Items = new List<CheckItem>();
 
             Text = "SteamToolbox — 环境管理器" + (settings.PersistSettings ? "" : "（模拟目录验证）");
@@ -133,8 +134,8 @@ namespace SteamToolbox.UI
             var asm = Assembly.GetExecutingAssembly();
             var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
             string version = info == null ? asm.GetName().Version.ToString() : info.InformationalVersion.Split('+')[0];
-            return string.Format("v{0}　·　诊断只读　·　备份页手动创建/校验快照　·　期望未设置，未实现项保留未知{1}",
-                version, _settings.PersistSettings ? "" : "　·　模拟目录验证");
+            return string.Format("v{0}　·　诊断只读　·　备份页手动创建/校验快照　·　期望 {1}，未实现项保留未知{2}",
+                version, _view.ProfileName, _settings.PersistSettings ? "" : "　·　模拟目录验证");
         }
 
         private void BuildPages()
@@ -143,7 +144,7 @@ namespace SteamToolbox.UI
             _pages[1] = new DiagnosticsPage(_view, RunDiagnostics);
             _pages[2] = new BackupPage(_view);
             _pages[3] = new LogPage(_view);
-            _pages[4] = new SettingsPage(_view);
+            _pages[4] = new SettingsPage(_view, RefreshHomeAndLog);
 
             foreach (var p in _pages)
             {
@@ -187,6 +188,7 @@ namespace SteamToolbox.UI
             string root = _settings.SteamRoot;
             // 每轮开始时重新解析，确保设置页本轮保存的新备份根立即生效。
             string backupRoot = _settings.ResolvedBackupRoot;
+            ExpectedProfile expectedProfile = _view.ExpectedProfile;
             _view.DiagnosticRoot = root;
             _view.Items = new List<CheckItem>();
             _view.S2FreeBytes = null;
@@ -210,7 +212,7 @@ namespace SteamToolbox.UI
                 DiagnosticsRun run = await Task.Run(() =>
                 {
                     var result = DiagnosticsRunner.Run(
-                        root, full, backupRoot, _processFacts, _moduleFacts);
+                        root, full, backupRoot, _processFacts, _moduleFacts, expectedProfile);
                     try { logPath = DiagnosticLog.Write(dataRoot, root, result); }
                     catch (Exception ex) { logError = ex.GetType().Name; }
                     return result;
@@ -249,6 +251,25 @@ namespace SteamToolbox.UI
             _pages[_current].RefreshView();
             if (_current != 0) _pages[0].RefreshView();
             if (_current != 3) _pages[3].RefreshView();
+        }
+
+        /// <summary>profile 保存后只刷新依赖它的首页与日志页，避免覆盖设置页尚未保存的路径输入。</summary>
+        private void RefreshHomeAndLog()
+        {
+            // 保存路径或期望配置后，旧诊断与旧 profile 的结论不能继续作为当前结果展示。
+            // 同时使仍在后台运行的旧诊断结果失效。
+            _diagnosticGeneration++;
+            _view.Items = new List<CheckItem>();
+            _view.Verdict = null;
+            _view.DiagnosticRoot = null;
+            _view.S2FreeBytes = null;
+            _view.S3EntryCount = null;
+            _view.S3TotalBytes = null;
+            _view.A3LatestUtc = null;
+            _view.LatestDiagnosticLog = null;
+            if (_pages[0] != null) _pages[0].RefreshView();
+            if (_pages[3] != null) _pages[3].RefreshView();
+            _status.Text = BuildStatusText() + "　·　设置已更新，请重新诊断";
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

@@ -91,7 +91,7 @@ namespace SteamToolbox.UI.Pages
                 sb.AppendLine("# SteamToolbox 诊断报告（脱敏）");
                 sb.AppendLine();
                 sb.AppendLine("- 生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-                sb.AppendLine("- profile：" + (_v.ProfileName ?? "未设置"));
+                sb.AppendLine("- profile：" + _v.ProfileName);
                 sb.AppendLine("- 说明：本报告经脱敏处理，**不可**作为恢复来源；恢复必须使用完整保真的本地备份。");
                 sb.AppendLine();
 

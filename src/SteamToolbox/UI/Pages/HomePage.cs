@@ -115,7 +115,7 @@ namespace SteamToolbox.UI.Pages
 
         public override void RefreshView()
         {
-            _envProfile.Text = _v.ProfileName ?? "（未设置）";
+            _envProfile.Text = _v.ProfileName;
             _envAccount.Text = _v.AccountCandidateSummary(Find("A1"));
             _envLoaded.Text = _v.LoadedModuleSummary(Find("E1"));
 
@@ -200,6 +200,7 @@ namespace SteamToolbox.UI.Pages
                 case "app.start": action = "启动程序"; break;
                 case "app.exit": action = "退出程序"; break;
                 case "settings.save": action = "保存设置"; break;
+                case "settings.profile": action = "保存期望 profile"; break;
                 case "report.export": action = "导出脱敏报告"; break;
                 case "diag.start": action = "开始诊断"; break;
                 case "diag.done": action = "诊断完成"; break;

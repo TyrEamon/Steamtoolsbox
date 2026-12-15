@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using SteamToolbox.App;
 using SteamToolbox.Core;
+using SteamToolbox.Core.State;
 
 namespace SteamToolbox.UI
 {
@@ -20,10 +22,42 @@ namespace SteamToolbox.UI
         public long? S3TotalBytes;
         public DateTimeOffset? A3LatestUtc;
         public VerdictSummary Verdict;
-        public string ProfileName;
+        public ExpectedProfile ExpectedProfile;
+        public ExpectedProfileReadStatus ExpectedProfileStatus;
         public string DiagnosticRoot;
         public string LatestDiagnosticLog;
         public string DiagnosticLogError;
+
+        /// <summary>期望 profile 的显示名；实际值只来自 state.json，不是本次探测结果。</summary>
+        public string ProfileName
+        {
+            get { return ExpectedProfiles.Display(ExpectedProfile); }
+            set
+            {
+                ExpectedProfile parsed;
+                if (ExpectedProfiles.TryParse(value, out parsed)) ExpectedProfile = parsed;
+            }
+        }
+
+        /// <summary>从当前数据根重新读取 state.json；缺失、损坏或未知值一律回退未设置。</summary>
+        public void ReloadExpectedProfile()
+        {
+            try
+            {
+                if (Settings != null)
+                    LaunchOptions.ValidateDataRoot(Settings.SteamRoot, Settings.DataRoot);
+            }
+            catch (Exception)
+            {
+                ExpectedProfile = ExpectedProfile.Unset;
+                ExpectedProfileStatus = ExpectedProfileReadStatus.InvalidRoot;
+                return;
+            }
+            ExpectedProfileReadResult result = ExpectedProfileStore.Load(
+                Settings == null ? null : Settings.DataRoot);
+            ExpectedProfile = result.Profile;
+            ExpectedProfileStatus = result.Status;
+        }
 
         public string ResultText(CheckItem item)
         {

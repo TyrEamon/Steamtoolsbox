@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Log;
+using SteamToolbox.Core.State;
 using SteamToolbox.App;
 
 namespace SteamToolbox.UI.Pages
@@ -20,10 +21,18 @@ namespace SteamToolbox.UI.Pages
         private readonly NumericUpDown _keep = new NumericUpDown();
         private readonly CheckBox _confirm = new CheckBox();
         private readonly CheckBox _onStart = new CheckBox();
+        private readonly ComboBox _profile = new ComboBox();
+        private readonly Label _profileHint = Theme.Sub(string.Empty);
+        private readonly Action _profileSaved;
 
-        public SettingsPage(SessionView view)
+        public SettingsPage(SessionView view) : this(view, null)
+        {
+        }
+
+        public SettingsPage(SessionView view, Action profileSaved)
         {
             _v = view;
+            _profileSaved = profileSaved;
 
             var stack = new FlowLayoutPanel
             {
@@ -52,6 +61,15 @@ namespace SteamToolbox.UI.Pages
             _dataRoot.Width = 500;
             _backupRoot.Width = 500;
 
+            _profile.DropDownStyle = ComboBoxStyle.DropDownList;
+            _profile.Width = 170;
+            _profile.Items.Add(new ProfileChoice(ExpectedProfile.Unset));
+            _profile.Items.Add(new ProfileChoice(ExpectedProfile.Main));
+            _profile.Items.Add(new ProfileChoice(ExpectedProfile.AltSt));
+            _profile.Items.Add(new ProfileChoice(ExpectedProfile.AltOst));
+            _profileHint.MaximumSize = new Size(650, 0);
+            _profileHint.Text = "保存在数据根的 state.json；修改数据根后从新位置读取，不迁移旧文件。";
+
             var steamPath = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
             _browseSteam.Click += delegate
             {
@@ -69,6 +87,14 @@ namespace SteamToolbox.UI.Pages
             AddRow(grid, "Steam 目录", steamPath);
             AddRow(grid, "数据根目录", _dataRoot);
             AddRow(grid, "备份根目录", _backupRoot);
+
+            var profileFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var saveProfile = new FlatButton { Text = "保存 profile", Width = 110, Margin = new Padding(8, 0, 0, 0) };
+            saveProfile.Click += delegate { SaveProfile(); };
+            profileFlow.Controls.Add(_profile);
+            profileFlow.Controls.Add(saveProfile);
+            AddRow(grid, "期望 profile", profileFlow);
+            AddRow(grid, string.Empty, _profileHint);
 
             _keep.Minimum = 1;
             _keep.Maximum = 100;
@@ -105,6 +131,8 @@ namespace SteamToolbox.UI.Pages
             _keep.Value = Math.Max(_keep.Minimum, Math.Min(_keep.Maximum, s.SnapshotKeep));
             _confirm.Checked = s.ConfirmEveryWrite;
             _onStart.Checked = s.DiagnosticsOnStart;
+            SelectProfile(_v.ExpectedProfile);
+            _profileHint.Text = ProfileHint(_v.ExpectedProfileStatus);
 
             // 模拟模式的目录只来自命令行，不能在设置页改写为其他真实目录。
             bool editable = s.PersistSettings;
@@ -146,6 +174,7 @@ namespace SteamToolbox.UI.Pages
                 MessageBox.Show(Redactor.Clean(ex.Message), "路径无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            bool dataRootChanged = !string.Equals(dataRoot, s.DataRoot, StringComparison.OrdinalIgnoreCase);
             var pending = new AppSettings
             {
                 SteamRoot = steamRoot, DataRoot = dataRoot, BackupRoot = backupRoot,
@@ -163,17 +192,119 @@ namespace SteamToolbox.UI.Pages
             s.SnapshotKeep = (int)_keep.Value;
             s.ConfirmEveryWrite = _confirm.Checked;
             s.DiagnosticsOnStart = _onStart.Checked;
+            // 数据根可能已改变：期望 profile 必须从新的 state.json 重新读取，不能沿用旧根的值。
+            _v.ReloadExpectedProfile();
 
             _v.Log.Write("settings.save",
                 "steamRoot", s.SteamRoot,
                 "dataRoot", s.DataRoot,
                 "backupRoot", s.ResolvedBackupRoot,
-                "confirmEveryWrite", s.ConfirmEveryWrite ? "1" : "0");
+                "confirmEveryWrite", s.ConfirmEveryWrite ? "1" : "0",
+                "expectedProfile", _v.ProfileName);
 
-            MessageBox.Show(s.PersistSettings ? "已保存。数据根变更需重启生效。"
-                : "模拟目录验证：设置仅在本次进程中生效，不保存到私人配置。", "设置",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(s.PersistSettings
+                    ? (dataRootChanged
+                        ? "已保存。数据根变更需重启后对日志/运行目录生效；期望 profile 已从新数据根读取，旧 state.json 不会自动迁移。"
+                        : "已保存。")
+                    : "模拟目录验证：设置仅在本次进程中生效，不保存到私人配置。",
+                "设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
             RefreshView();
+            if (_profileSaved != null) _profileSaved();
+        }
+
+        private void SaveProfile()
+        {
+            var s = _v.Settings;
+            if (s == null) return;
+
+            string displayedDataRoot = string.IsNullOrWhiteSpace(_dataRoot.Text)
+                ? AppSettings.DefaultDataRoot()
+                : _dataRoot.Text.Trim();
+            if (!string.Equals(displayedDataRoot, s.DataRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectProfile(_v.ExpectedProfile);
+                MessageBox.Show(
+                    "数据根输入尚未保存。请先点击“保存设置”，再保存期望 profile。",
+                    "期望 profile", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            ExpectedProfile selected = SelectedProfile();
+            try
+            {
+                LaunchOptions.ValidateDataRoot(s.SteamRoot, s.DataRoot);
+            }
+            catch (Exception)
+            {
+                SelectProfile(_v.ExpectedProfile);
+                MessageBox.Show("数据根目录不能位于 Steam 目录内，请先修正路径。",
+                    "期望 profile", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!ExpectedProfileStore.Save(s.DataRoot, selected))
+            {
+                // 保存失败时保持内存中的旧值，选择框也回到旧值。
+                SelectProfile(_v.ExpectedProfile);
+                MessageBox.Show(
+                    "期望 profile 保存失败，原选择未改变。请检查目录权限；若 state.json 损坏或版本不支持，先保留原文件并人工处理。",
+                    "期望 profile", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            _v.ExpectedProfile = selected;
+            _v.ExpectedProfileStatus = ExpectedProfileReadStatus.Ok;
+            _profileHint.Text = ProfileHint(_v.ExpectedProfileStatus);
+            _v.Log.Write("settings.profile", "profile", ExpectedProfiles.Display(selected));
+            MessageBox.Show("期望 profile 已保存。", "期望 profile",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (_profileSaved != null) _profileSaved();
+        }
+
+        private ExpectedProfile SelectedProfile()
+        {
+            var choice = _profile.SelectedItem as ProfileChoice;
+            return choice == null ? ExpectedProfile.Unset : choice.Value;
+        }
+
+        private void SelectProfile(ExpectedProfile profile)
+        {
+            foreach (object item in _profile.Items)
+            {
+                var choice = item as ProfileChoice;
+                if (choice != null && choice.Value == profile)
+                {
+                    _profile.SelectedItem = choice;
+                    return;
+                }
+            }
+            _profile.SelectedIndex = 0;
+        }
+
+        private static string ProfileHint(ExpectedProfileReadStatus status)
+        {
+            if (status == ExpectedProfileReadStatus.Corrupt
+                || status == ExpectedProfileReadStatus.Unsupported
+                || status == ExpectedProfileReadStatus.InvalidRoot
+                || status == ExpectedProfileReadStatus.IoError)
+            {
+                return "state.json 无法读取，按未设置处理；损坏或未知版本的文件不会被自动覆盖。";
+            }
+            return "保存在数据根的 state.json；修改数据根后从新位置读取，不迁移旧文件。";
+        }
+
+        private sealed class ProfileChoice
+        {
+            public readonly ExpectedProfile Value;
+
+            public ProfileChoice(ExpectedProfile value)
+            {
+                Value = value;
+            }
+
+            public override string ToString()
+            {
+                return ExpectedProfiles.Display(Value);
+            }
         }
 
         private static Control AboutCard()

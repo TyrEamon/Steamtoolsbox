@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SteamToolbox.Core.State;
 
 namespace SteamToolbox.Core.Diag
 {
@@ -50,23 +51,27 @@ namespace SteamToolbox.Core.Diag
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
     /// P1/E1/K1/K2/K3/C1/C2/C3/C4/A1/S1/S2/S3/A3 默认执行；C5/C6 仅全面诊断执行。其余项只返回明确的占位。
     /// 未注入事实来源时使用 Disabled 来源，绝不读取本机进程；只探测调用方传入的根目录，不写日志。
+    /// 可选的 ExpectedProfile 只映射资料明确的 K1/K2 期望，不把期望当成实际，也不读写 state.json。
     /// </summary>
     public static class DiagnosticsRunner
     {
         public static DiagnosticsRun Run(string steamRoot, bool full)
         {
-            return RunCore(steamRoot, full, null, ProcessFactSources.Default, ModuleFactSources.Default);
+            return RunCore(steamRoot, full, null, ProcessFactSources.Default, ModuleFactSources.Default,
+                ExpectedProfile.Unset);
         }
 
         public static DiagnosticsRun Run(string steamRoot, bool full, string backupRoot)
         {
-            return RunCore(steamRoot, full, backupRoot, ProcessFactSources.Default, ModuleFactSources.Default);
+            return RunCore(steamRoot, full, backupRoot, ProcessFactSources.Default, ModuleFactSources.Default,
+                ExpectedProfile.Unset);
         }
 
         public static DiagnosticsRun Run(
             string steamRoot, bool full, IProcessFactSource processFacts)
         {
-            return RunCore(steamRoot, full, null, processFacts, ModuleFactSources.Default);
+            return RunCore(steamRoot, full, null, processFacts, ModuleFactSources.Default,
+                ExpectedProfile.Unset);
         }
 
         public static DiagnosticsRun Run(
@@ -75,7 +80,8 @@ namespace SteamToolbox.Core.Diag
             IProcessFactSource processFacts,
             IModuleFactSource moduleFacts)
         {
-            return RunCore(steamRoot, full, null, processFacts, moduleFacts);
+            return RunCore(steamRoot, full, null, processFacts, moduleFacts,
+                ExpectedProfile.Unset);
         }
 
         public static DiagnosticsRun Run(
@@ -85,7 +91,55 @@ namespace SteamToolbox.Core.Diag
             IProcessFactSource processFacts,
             IModuleFactSource moduleFacts)
         {
-            return RunCore(steamRoot, full, backupRoot, processFacts, moduleFacts);
+            return RunCore(steamRoot, full, backupRoot, processFacts, moduleFacts,
+                ExpectedProfile.Unset);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot, bool full, ExpectedProfile expectedProfile)
+        {
+            return RunCore(steamRoot, full, null, ProcessFactSources.Default, ModuleFactSources.Default,
+                expectedProfile);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot, bool full, string backupRoot, ExpectedProfile expectedProfile)
+        {
+            return RunCore(steamRoot, full, backupRoot, ProcessFactSources.Default, ModuleFactSources.Default,
+                expectedProfile);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot,
+            bool full,
+            IProcessFactSource processFacts,
+            ExpectedProfile expectedProfile)
+        {
+            return RunCore(steamRoot, full, null, processFacts, ModuleFactSources.Default,
+                expectedProfile);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot,
+            bool full,
+            IProcessFactSource processFacts,
+            IModuleFactSource moduleFacts,
+            ExpectedProfile expectedProfile)
+        {
+            return RunCore(steamRoot, full, null, processFacts, moduleFacts,
+                expectedProfile);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot,
+            bool full,
+            string backupRoot,
+            IProcessFactSource processFacts,
+            IModuleFactSource moduleFacts,
+            ExpectedProfile expectedProfile)
+        {
+            return RunCore(steamRoot, full, backupRoot, processFacts, moduleFacts,
+                expectedProfile);
         }
 
         private static DiagnosticsRun RunCore(
@@ -93,7 +147,8 @@ namespace SteamToolbox.Core.Diag
             bool full,
             string backupRoot,
             IProcessFactSource processFacts,
-            IModuleFactSource moduleFacts)
+            IModuleFactSource moduleFacts,
+            ExpectedProfile expectedProfile)
         {
             var run = new DiagnosticsRun(full);
 
@@ -101,7 +156,9 @@ namespace SteamToolbox.Core.Diag
             {
                 if (!full && definition.FullOnly)
                 {
-                    run.Add(Placeholder(definition, false));
+                    CheckItem skipped = Placeholder(definition, false);
+                    ApplyExpected(skipped, expectedProfile);
+                    run.Add(skipped);
                     continue;
                 }
                 CheckItem probe = null;
@@ -189,10 +246,38 @@ namespace SteamToolbox.Core.Diag
                 CheckItem item = probe == null
                     ? Placeholder(definition, full)
                     : FromProbe(definition, probe);
+                ApplyExpected(item, expectedProfile);
                 run.Add(item);
             }
 
             return run;
+        }
+
+        /// <summary>
+        /// 只给资料明确、不会随运行状态误判的 K1/K2 填期望；K3/P1/C4/E 等保持 null。
+        /// 该字段只表达目标 profile，不把期望当成实际结果。
+        /// </summary>
+        private static void ApplyExpected(CheckItem item, ExpectedProfile profile)
+        {
+            if (item == null) return;
+            item.Expected = null;
+            if (profile == ExpectedProfile.Unset) return;
+
+            if (profile == ExpectedProfile.Main)
+            {
+                if (item.Id == "K1") item.Expected = CheckResult.Absent;
+                else if (item.Id == "K2") item.Expected = CheckResult.Absent;
+            }
+            else if (profile == ExpectedProfile.AltSt)
+            {
+                if (item.Id == "K1") item.Expected = CheckResult.Present;
+                else if (item.Id == "K2") item.Expected = CheckResult.Absent;
+            }
+            else if (profile == ExpectedProfile.AltOst)
+            {
+                if (item.Id == "K1") item.Expected = CheckResult.Absent;
+                else if (item.Id == "K2") item.Expected = CheckResult.Present;
+            }
         }
 
         private static CheckItem FromProbe(DiagnosticDefinition definition, CheckItem probe)
