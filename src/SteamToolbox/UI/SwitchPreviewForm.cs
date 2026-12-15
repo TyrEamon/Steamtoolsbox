@@ -27,8 +27,8 @@ namespace SteamToolbox.UI
                 Dock = DockStyle.Fill,
                 Multiline = true,
                 ReadOnly = true,
-                WordWrap = false,
-                ScrollBars = ScrollBars.Both,
+                WordWrap = true,
+                ScrollBars = ScrollBars.Vertical,
                 Font = Theme.Mono,
                 BackColor = Theme.Card,
                 ForeColor = Theme.Text,
@@ -49,14 +49,14 @@ namespace SteamToolbox.UI
                 Width = 88,
                 DialogResult = DialogResult.OK
             };
-            close.Anchor = AnchorStyles.Right;
-            close.Left = ClientSize.Width - close.Width;
+            close.Dock = DockStyle.Right;
             bottom.Controls.Add(close);
             AcceptButton = close;
             CancelButton = close;
 
             Controls.Add(body);
             Controls.Add(bottom);
+            ActiveControl = close;
         }
     }
 }
