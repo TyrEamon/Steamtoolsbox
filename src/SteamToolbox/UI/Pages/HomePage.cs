@@ -66,13 +66,13 @@ namespace SteamToolbox.UI.Pages
             _verdictHead.AutoSize = true;
             _verdictHead.Font = Theme.H2;
             _verdictHead.Margin = new Padding(0, 0, 0, 6);
-            p.Controls.Add(_verdictHead);
-            p.Controls.Add(_verdictCompleteness);
-            p.Controls.Add(_verdictCounts);
+            Body(p).Controls.Add(_verdictHead);
+            Body(p).Controls.Add(_verdictCompleteness);
+            Body(p).Controls.Add(_verdictCounts);
 
             var more = new FlatButton { Text = "查看诊断详情", Width = 132, Margin = new Padding(0, 6, 0, 0) };
             more.Click += delegate { if (_openDiagnostics != null) _openDiagnostics(); };
-            p.Controls.Add(more);
+            Body(p).Controls.Add(more);
             return p;
         }
 
@@ -93,7 +93,7 @@ namespace SteamToolbox.UI.Pages
             flow.Controls.Add(d1);
             flow.Controls.Add(d2);
             flow.Controls.Add(d3);
-            p.Controls.Add(flow);
+            Body(p).Controls.Add(flow);
             return p;
         }
 
@@ -104,7 +104,7 @@ namespace SteamToolbox.UI.Pages
             _recent.AutoSize = true;
             _recent.FlowDirection = FlowDirection.TopDown;
             _recent.WrapContents = false;
-            p.Controls.Add(_recent);
+            Body(p).Controls.Add(_recent);
             return p;
         }
 
@@ -210,6 +210,11 @@ namespace SteamToolbox.UI.Pages
             p.Controls.Add(body);   // 顺序：标题在上，body 在下（Dock.Top 按 Controls 索引自上而下）
             p.Tag = body;
             return p;
+        }
+
+        private static FlowLayoutPanel Body(Panel card)
+        {
+            return card.Tag as FlowLayoutPanel;
         }
 
         private static void AddField(Panel card, string name, Label value)
