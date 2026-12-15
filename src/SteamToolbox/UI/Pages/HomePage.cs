@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -115,7 +115,7 @@ namespace SteamToolbox.UI.Pages
 
             Body(p).Controls.Add(new Label
             {
-                Text = "切换预览（只读，不执行）",
+                Text = "环境切换（先看逐文件计划，确认后才会真的动手）",
                 Font = Theme.Body,
                 ForeColor = Theme.TextSub,
                 AutoSize = true,
@@ -128,9 +128,9 @@ namespace SteamToolbox.UI.Pages
                 WrapContents = true,
                 Margin = new Padding(0)
             };
-            preview.Controls.Add(PreviewButton("预览切换：大号", SwitchPreset.Main));
-            preview.Controls.Add(PreviewButton("预览切换：小号-ST", SwitchPreset.AltSt));
-            preview.Controls.Add(PreviewButton("预览切换：小号-OST", SwitchPreset.AltOst));
+            preview.Controls.Add(PreviewButton("切换到大号", SwitchPreset.Main));
+            preview.Controls.Add(PreviewButton("切换到小号 ST", SwitchPreset.AltSt));
+            preview.Controls.Add(PreviewButton("切换到小号 OST", SwitchPreset.AltOst));
             Body(p).Controls.Add(preview);
             return p;
         }
@@ -140,7 +140,7 @@ namespace SteamToolbox.UI.Pages
             var button = new FlatButton
             {
                 Text = text,
-                Width = 142,
+                Width = 164,
                 Enabled = _previewSwitch != null
             };
             button.Click += delegate { if (_previewSwitch != null) _previewSwitch(preset); };

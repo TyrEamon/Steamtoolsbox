@@ -105,7 +105,7 @@ namespace SteamToolbox.Core.Switching
     /// </summary>
     public sealed class SwitchPlan
     {
-        public const string ExecutionNotOpenText = "执行尚未开放";
+        public const string ExecutionSimulationText = "模拟目录可执行；真实目录始终拒绝";
 
         private readonly IReadOnlyList<SwitchPlanStep> _steps;
         private readonly IReadOnlyList<string> _preconditions;
@@ -136,10 +136,10 @@ namespace SteamToolbox.Core.Switching
         public IReadOnlyList<string> Blockers { get { return _blockers; } }
         public IReadOnlyList<string> Notices { get { return _notices; } }
 
-        /// <summary>本切片始终为 false；调用方不得把预览当作可执行状态。</summary>
-        public bool ExecutionOpen { get { return false; } }
+        /// <summary>模拟执行已开放；真实目录仍由执行器在读取前拒绝。</summary>
+        public bool ExecutionOpen { get { return true; } }
 
-        public string ExecutionText { get { return ExecutionNotOpenText; } }
+        public string ExecutionText { get { return ExecutionSimulationText; } }
 
         public string DisplayText
         {
@@ -156,7 +156,7 @@ namespace SteamToolbox.Core.Switching
                 sb.AppendLine();
 
                 sb.AppendLine("阻断:");
-                if (_blockers.Count == 0) sb.AppendLine("- 无（但执行仍未开放）");
+                if (_blockers.Count == 0) sb.AppendLine("- 无");
                 else foreach (string item in _blockers) sb.AppendLine("- " + item);
                 sb.AppendLine();
 

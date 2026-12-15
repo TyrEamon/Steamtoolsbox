@@ -27,6 +27,9 @@ namespace SteamToolbox.Core.Switching
         VerificationFailedRolledBack,
         CommitRecordFailedRolledBack,
         RollbackFailedSafeHalt,
-        RejectedSimulationRoot
+        RejectedSimulationRoot,
+        RejectedPlanConflict,
+        NothingToDo,
+        ConfigVdfFailed
     }
 }

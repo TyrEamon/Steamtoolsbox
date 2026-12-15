@@ -118,12 +118,21 @@
 | T37 | 云端通用规则检查（CI 必跑） | CI 内联通用正则（SteamID64、`BEGIN PRIVATE KEY`、`eyJ` 令牌前缀、`[A-Z]:\Users\`、`steamRefresh_`）扫 `box/`，0 命中即 fail；**不读取仓库外任何文件** |
 | T36 | 运行数据不在仓库 | `box\` 下不存在 `data/ logs/ private/ archive/` 目录；`.gitignore` 覆盖但**不依赖**它 |
 
+### I. 三预设切换执行（模拟目录，4）
+
+| ID | 用例 | 断言 |
+|---|---|---|
+| T38 | 三预设整份动作表执行 | Main / AltSt / AltOst 各自在建有 `.steamtoolbox-simulation-root` 标记的 mock 上 `Committed`；8 类资产（K1、ST lua、manifest、OST 三件套、OST lua、toml、配置痕迹跳过）按计划落位；`config\config.vdf` 字节与 SHA-256 不变；`plan.json` 记录跳过项 |
+| T39 | manifest 只按白名单搬 | 只搬 `depotcache\<appid>_*.manifest` 中被 lua `addappid` 引用者；未被引用的清单原地不动；不整目录移动 `depotcache`；扫描诊断只把"读不懂/越界"当阻断 |
+| T40 | 真实模式与未标记目录拒绝 | `simulation=false` → `RejectedRealMode`（在任何读取/快照/写入之前）；去掉模拟标记 → `RejectedSimulationRoot`；两次拒绝后目录树 `(相对路径,size,sha256)` 零变化，且无事务目录残留 |
+| T41 | 三预设交替 20 次一致 | 先 `Main→AltSt→Main` 到稳定态采 `baselineA.json`（全量相对路径+大小+SHA-256），再 20 次 `Main/AltSt` 交替；最终停 Main，与基线 diff 为空集；同批 ≥22 条事务 `journal.jsonl` 末态全 `committed` |
+
 ## 4. 执行顺序
 
 1. T04 / T29 / T35（静态门禁，最快，先跑）
 2. A 组（零写入）→ B 组（状态模型）
 3. C 组（快照与事务）→ D 组（故障注入，必须在**模拟目录**上做，不碰真实 `%STEAM_ROOT%`）
-4. E / F / G 组
+4. E / F / G / I 组
 5. T28 只在 CI 跑编译；T29 是文档口径断言；T30 在干净 Windows 上双击验证产物
 
 ## 5. 模拟目录约定（恢复功能的前置门槛）

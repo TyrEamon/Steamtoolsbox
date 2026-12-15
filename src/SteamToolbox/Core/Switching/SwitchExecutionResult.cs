@@ -15,6 +15,23 @@ namespace SteamToolbox.Core.Switching
             string sourceBeforeSha256,
             string targetAfterSha256,
             bool safeHalt)
+            : this(
+                status, message, transactionId, transactionDirectory, snapshotId,
+                sourceBeforeSha256, targetAfterSha256, safeHalt, 0, 0)
+        {
+        }
+
+        internal SwitchExecutionResult(
+            SwitchExecutionStatus status,
+            string message,
+            string transactionId,
+            string transactionDirectory,
+            string snapshotId,
+            string sourceBeforeSha256,
+            string targetAfterSha256,
+            bool safeHalt,
+            int stepsExecuted,
+            int stepsSkipped)
         {
             Status = status;
             Message = message;
@@ -24,7 +41,15 @@ namespace SteamToolbox.Core.Switching
             SourceBeforeSha256 = sourceBeforeSha256;
             TargetAfterSha256 = targetAfterSha256;
             SafeHalt = safeHalt;
+            StepsExecuted = stepsExecuted;
+            StepsSkipped = stepsSkipped;
         }
+
+        /// <summary>本次实际写入的动作数（移动 + 复制）。</summary>
+        public int StepsExecuted { get; private set; }
+
+        /// <summary>按计划明确跳过的项数（例如 config.vdf 结构化清理）。</summary>
+        public int StepsSkipped { get; private set; }
 
         public SwitchExecutionStatus Status { get; private set; }
 

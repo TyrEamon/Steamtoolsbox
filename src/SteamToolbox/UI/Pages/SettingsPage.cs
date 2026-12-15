@@ -25,6 +25,13 @@ namespace SteamToolbox.UI.Pages
         private readonly Label _profileHint = Theme.Sub(string.Empty);
         private readonly Action _profileSaved;
 
+        // 真实切换需要的外部位置与进程策略。
+        private readonly TextBox _steamToolsExe = new TextBox();
+        private readonly TextBox _ostSource = new TextBox();
+        private readonly TextBox _smallId = new TextBox();
+        private readonly CheckBox _stopSteam = new CheckBox();
+        private readonly CheckBox _launchAfter = new CheckBox();
+
         public SettingsPage(SessionView view) : this(view, null)
         {
         }
@@ -101,6 +108,60 @@ namespace SteamToolbox.UI.Pages
             _keep.Width = 80;
             AddRow(grid, "保留快照数", _keep);
 
+            _steamToolsExe.Width = 500;
+            _ostSource.Width = 500;
+            _smallId.Width = 200;
+            var browseTools = new FlatButton { Text = "选择…", Width = 76, Margin = new Padding(8, 0, 0, 0) };
+            browseTools.Click += delegate
+            {
+                using (var dialog = new OpenFileDialog
+                {
+                    Title = "选择 SteamTools.exe",
+                    Filter = "可执行文件 (*.exe)|*.exe",
+                    CheckFileExists = true
+                })
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK) _steamToolsExe.Text = dialog.FileName;
+                }
+            };
+            var toolsFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            toolsFlow.Controls.Add(_steamToolsExe);
+            toolsFlow.Controls.Add(browseTools);
+            AddRow(grid, "SteamTools.exe", toolsFlow);
+
+            var browseOst = new FlatButton { Text = "选择…", Width = 76, Margin = new Padding(8, 0, 0, 0) };
+            browseOst.Click += delegate
+            {
+                using (var dialog = new FolderBrowserDialog
+                {
+                    Description = "选择 OST 注入文件来源目录（含 dwmapi.dll / OpenSteamTool.dll）",
+                    ShowNewFolderButton = false
+                })
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK) _ostSource.Text = dialog.SelectedPath;
+                }
+            };
+            var ostFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            ostFlow.Controls.Add(_ostSource);
+            ostFlow.Controls.Add(browseOst);
+            AddRow(grid, "OST 注入源", ostFlow);
+            AddRow(grid, string.Empty, Theme.Sub("暂存区已有 OST 文件时优先用暂存区；这里只作为首次投放的来源。配置后点“保存设置”生效。"));
+
+            AddRow(grid, "小号 SteamID64", _smallId);
+            AddRow(grid, string.Empty, Theme.Sub(
+                "用于判断“当前在线账号是不是小号”。留空时大号切换会无条件保存小号配置快照（与脚本行为一致）。"));
+
+            _stopSteam.Text = "切换前自动结束 steam / steamwebhelper / SteamTools";
+            _stopSteam.AutoSize = true;
+            _stopSteam.Font = Theme.Body;
+            _stopSteam.Margin = new Padding(0, 6, 0, 0);
+            AddRow(grid, "进程处理", _stopSteam);
+
+            _launchAfter.Text = "切换完成后启动对应程序（小号-ST 启 SteamTools，其余启 Steam）";
+            _launchAfter.AutoSize = true;
+            _launchAfter.Font = Theme.Body;
+            AddRow(grid, string.Empty, _launchAfter);
+
             _confirm.Text = "涉及真实重要配置文件的修改，每次单独确认";
             _confirm.AutoSize = true;
             _confirm.Font = Theme.Body;
@@ -131,6 +192,11 @@ namespace SteamToolbox.UI.Pages
             _keep.Value = Math.Max(_keep.Minimum, Math.Min(_keep.Maximum, s.SnapshotKeep));
             _confirm.Checked = s.ConfirmEveryWrite;
             _onStart.Checked = s.DiagnosticsOnStart;
+            _steamToolsExe.Text = s.SteamToolsExe ?? string.Empty;
+            _ostSource.Text = s.OstSourceRoot ?? string.Empty;
+            _smallId.Text = s.SmallAccountId ?? string.Empty;
+            _stopSteam.Checked = s.StopSteamBeforeSwitch;
+            _launchAfter.Checked = s.LaunchAfterSwitch;
             SelectProfile(_v.ExpectedProfile);
             _profileHint.Text = ProfileHint(_v.ExpectedProfileStatus);
 
@@ -140,6 +206,11 @@ namespace SteamToolbox.UI.Pages
             _dataRoot.ReadOnly = !editable;
             _backupRoot.ReadOnly = !editable;
             _browseSteam.Enabled = editable;
+            _steamToolsExe.ReadOnly = !editable;
+            _ostSource.ReadOnly = !editable;
+            _smallId.ReadOnly = !editable;
+            _stopSteam.Enabled = editable;
+            _launchAfter.Enabled = editable;
         }
 
         private void SaveAll()
@@ -179,7 +250,12 @@ namespace SteamToolbox.UI.Pages
             {
                 SteamRoot = steamRoot, DataRoot = dataRoot, BackupRoot = backupRoot,
                 SnapshotKeep = (int)_keep.Value, ConfirmEveryWrite = _confirm.Checked,
-                DiagnosticsOnStart = _onStart.Checked, PersistSettings = s.PersistSettings
+                DiagnosticsOnStart = _onStart.Checked, PersistSettings = s.PersistSettings,
+                SteamToolsExe = _steamToolsExe.Text.Trim(),
+                OstSourceRoot = _ostSource.Text.Trim(),
+                SmallAccountId = _smallId.Text.Trim(),
+                StopSteamBeforeSwitch = _stopSteam.Checked,
+                LaunchAfterSwitch = _launchAfter.Checked
             };
             if (!pending.Save())
             {
@@ -192,6 +268,11 @@ namespace SteamToolbox.UI.Pages
             s.SnapshotKeep = (int)_keep.Value;
             s.ConfirmEveryWrite = _confirm.Checked;
             s.DiagnosticsOnStart = _onStart.Checked;
+            s.SteamToolsExe = _steamToolsExe.Text.Trim();
+            s.OstSourceRoot = _ostSource.Text.Trim();
+            s.SmallAccountId = _smallId.Text.Trim();
+            s.StopSteamBeforeSwitch = _stopSteam.Checked;
+            s.LaunchAfterSwitch = _launchAfter.Checked;
             // 数据根可能已改变：期望 profile 必须从新的 state.json 重新读取，不能沿用旧根的值。
             _v.ReloadExpectedProfile();
 
@@ -328,8 +409,8 @@ namespace SteamToolbox.UI.Pages
             body.Controls.Add(new Label { Text = "关于", Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
             body.Controls.Add(Line("版本：" + ver));
             body.Controls.Add(Line("构建：GitHub Actions（windows-2025，Release，net48）"));
-            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；备份页可手动创建/校验快照，仅模拟目录可恢复。"));
-            body.Controls.Add(Line("说明：诊断仅报告已观测事实及其局限，不预测账号后果。"));
+            body.Controls.Add(Line("当前功能：大号 / 小号-ST / 小号-OST 三种真实切换与模拟切换；切换先建快照、逐步校验、失败逆序回滚。"));
+            body.Controls.Add(Line("说明：切换会结束 Steam 进程并处理 config.vdf；诊断仅报告已观测事实及其局限。"));
             p.Controls.Add(body);
             return p;
         }

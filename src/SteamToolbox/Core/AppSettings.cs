@@ -22,6 +22,13 @@ namespace SteamToolbox.Core
         public bool DiagnosticsOnStart = true;
         public bool PersistSettings = true;
 
+        // 真实切换需要的三个外部位置：SteamTools.exe、OST 注入源、小号 SteamID64。
+        public string SteamToolsExe;
+        public string OstSourceRoot;
+        public string SmallAccountId;
+        public bool StopSteamBeforeSwitch = true;
+        public bool LaunchAfterSwitch = true;
+
         public static string DefaultDataRoot()
         {
             return Path.Combine(
@@ -65,6 +72,11 @@ namespace SteamToolbox.Core
                         case "confirmeverywrite": s.ConfirmEveryWrite = ParseBool(v, true); break;
                         case "snapshotkeep": s.SnapshotKeep = ParseInt(v, 10); break;
                         case "diagnosticsonstart": s.DiagnosticsOnStart = ParseBool(v, true); break;
+                        case "steamtoolsexe": s.SteamToolsExe = v; break;
+                        case "ostsourceroot": s.OstSourceRoot = v; break;
+                        case "smallaccountid": s.SmallAccountId = v; break;
+                        case "stopsteambeforeswitch": s.StopSteamBeforeSwitch = ParseBool(v, true); break;
+                        case "launchafterswitch": s.LaunchAfterSwitch = ParseBool(v, true); break;
                     }
                 }
             }
@@ -87,6 +99,11 @@ namespace SteamToolbox.Core
                 sb.AppendLine("confirmeverywrite=" + (ConfirmEveryWrite ? "1" : "0"));
                 sb.AppendLine("snapshotkeep=" + SnapshotKeep.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("diagnosticsonstart=" + (DiagnosticsOnStart ? "1" : "0"));
+                sb.AppendLine("steamtoolsexe=" + (SteamToolsExe ?? string.Empty));
+                sb.AppendLine("ostsourceroot=" + (OstSourceRoot ?? string.Empty));
+                sb.AppendLine("smallaccountid=" + (SmallAccountId ?? string.Empty));
+                sb.AppendLine("stopsteambeforeswitch=" + (StopSteamBeforeSwitch ? "1" : "0"));
+                sb.AppendLine("launchafterswitch=" + (LaunchAfterSwitch ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);
                 return true;
             }

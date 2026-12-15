@@ -39,6 +39,7 @@ namespace SteamToolbox.SelfTest
             SessionViewProjectionChecks();
             SwitchPlanChecks.Run(Check);
             SwitchExecutionChecks.Run(Check);
+            SwitchPresetExecutionChecks.Run(Check);
             ManifestCandidateScannerChecks.Run(Check);
 
             string fixtureRoot = FixtureRoot();

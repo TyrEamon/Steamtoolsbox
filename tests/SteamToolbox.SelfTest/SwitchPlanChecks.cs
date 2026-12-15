@@ -33,8 +33,8 @@ namespace SteamToolbox.SelfTest
                 Has(main, SwitchArea.Snapshot, SwitchAction.SnapshotDirectory)
                 && HasDestination(main, SwitchArea.TomlSwitch, SwitchAction.Rename, "opensteamtool.toml.off")
                 && Has(main, SwitchArea.ConfigTrace, SwitchAction.Scrub));
-            check("切换计划：未识别假入库清单前阻断，绝不规划移动全部 manifest",
-                HasBlocker(main, "逐文件识别假入库 manifest")
+            check("切换计划：manifest 只按逐文件白名单规划，不再整体阻断",
+                !HasBlocker(main, "逐文件识别假入库 manifest")
                 && !main.DisplayText.Contains(@"\*.manifest"));
 
             SwitchPlan altSt = SwitchPlanBuilder.Build(SwitchPreset.AltSt, root, null, probe);
@@ -71,13 +71,13 @@ namespace SteamToolbox.SelfTest
                 && Has(altOst, SwitchArea.OstLua, SwitchAction.CopyIn)
                 && Has(altOst, SwitchArea.ConfigTrace, SwitchAction.Keep)
                 && Has(altOst, SwitchArea.StInjector, SwitchAction.MoveOut));
-            check("切换计划：三个预设都不会把预览标记为可执行",
-                main.ExecutionOpen == false
-                && altSt.ExecutionOpen == false
-                && altOst.ExecutionOpen == false
-                && main.DisplayText.Contains(SwitchPlan.ExecutionNotOpenText)
-                && altSt.DisplayText.Contains(SwitchPlan.ExecutionNotOpenText)
-                && altOst.DisplayText.Contains(SwitchPlan.ExecutionNotOpenText));
+            check("切换计划：模拟执行已开放，计划文本如实标注真实目录仍被拒绝",
+                main.ExecutionOpen
+                && altSt.ExecutionOpen
+                && altOst.ExecutionOpen
+                && main.DisplayText.Contains(SwitchPlan.ExecutionSimulationText)
+                && altSt.DisplayText.Contains(SwitchPlan.ExecutionSimulationText)
+                && altOst.DisplayText.Contains(SwitchPlan.ExecutionSimulationText));
             check("切换计划：计划文本不包含用户配置的绝对根路径",
                 !ContainsIgnoreCase(main.DisplayText, root)
                 && !ContainsIgnoreCase(altSt.DisplayText, root)

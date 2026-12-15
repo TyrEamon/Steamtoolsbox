@@ -268,7 +268,7 @@ namespace SteamToolbox.Core.Switching
             ISwitchPathProbe probe,
             bool moveOut)
         {
-            AddBlocker(blockers, "尚未逐文件识别假入库 manifest，禁止移动 depotcache 清单");
+            AddNotice(notices, "manifest 按 lua→addappid 白名单逐文件搬移；不整目录移动 depotcache。");
             AddManifestMove(steps, notices, rootFull, rootExists, probe, moveOut,
                 "depotcache", ParkMainManifestRelative);
             AddManifestMove(steps, notices, rootFull, rootExists, probe, moveOut,

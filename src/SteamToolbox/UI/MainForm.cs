@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -162,7 +163,19 @@ namespace SteamToolbox.UI
 
         private void ShowSwitchPreview(SwitchPreset preset)
         {
-            // 完整预设仍为只读计划；窗体只开放已实现且有显式标记保护的模拟 K1 切片。
+            if (preset == SwitchPreset.AltOst && !HasOstSource())
+            {
+                MessageBox.Show(
+                    this,
+                    "这台机器还没有 OST 注入源：设置页的“OST 注入源”为空，暂存区里也没有 OST 文件。\r\n"
+                    + "只用 SteamTools 内核的话不需要 OST，直接切大号 / 小号 ST 就行。",
+                    "OST 模式不可用",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            // 计划在窗体里先展示；真实目录上按逐文件动作执行，模拟目录只做演练。
             SwitchPlan plan = SwitchPlanBuilder.Build(
                 preset,
                 _settings.SteamRoot,
@@ -174,12 +187,41 @@ namespace SteamToolbox.UI
                 _view.IsSimulation,
                 _settings.SteamRoot,
                 _settings.DataRoot,
-                _settings.ResolvedBackupRoot))
+                _settings.ResolvedBackupRoot,
+                _settings.OstSourceRoot,
+                _view.IsSimulation ? null : BuildRealOptions()))
             {
                 dialog.ShowDialog(this);
                 executionAttempted = dialog.ExecutionAttempted;
             }
             if (executionAttempted) RunDiagnostics(false);
+        }
+
+        /// <summary>
+        /// OST 模式需要注入源：设置里的 OST-Plus 目录，或者暂存区里已经收着的一套 OST 文件。
+        /// </summary>
+        private bool HasOstSource()
+        {
+            if (!string.IsNullOrEmpty(_settings.OstSourceRoot)
+                && Directory.Exists(_settings.OstSourceRoot))
+            {
+                return true;
+            }
+            string parked = Path.Combine(
+                _settings.SteamRoot ?? string.Empty, @"config\_st_parked\ost");
+            return Directory.Exists(parked);
+        }
+
+        /// <summary>
+        /// 真实执行参数来自设置页；未保存 Steam 目录时上层不会走到这里（计划本身就无法生成）。
+        /// </summary>
+        private SwitchRealOptions BuildRealOptions()
+        {
+            var options = SwitchRealOptions.Default(_settings.SmallAccountId);
+            options.StopSteamFirst = _settings.StopSteamBeforeSwitch;
+            options.LaunchAfterSwitch = _settings.LaunchAfterSwitch;
+            options.SteamToolsExe = _settings.SteamToolsExe;
+            return options;
         }
 
         private void Navigate(int index)

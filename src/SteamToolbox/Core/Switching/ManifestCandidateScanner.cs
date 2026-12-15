@@ -18,6 +18,8 @@ namespace SteamToolbox.Core.Switching
         public const int MaxManifestBytes = 64 * 1024 * 1024;
 
         private const string StLuaDirectory = @"config\st-plug-in";
+        // 真实 SteamTools 安装用的是不带连字符的 stplug-in，两个目录都要扫。
+        private const string StLuaDirectoryLegacy = @"config\stplug-in";
         private const string ParkLuaDirectory = @"config\_st_parked\lua";
         private const string RootDepotCacheDirectory = "depotcache";
         private const string ConfigDepotCacheDirectory = @"config\depotcache";
@@ -27,6 +29,7 @@ namespace SteamToolbox.Core.Switching
         private static readonly string[] LuaDirectories =
         {
             StLuaDirectory,
+            StLuaDirectoryLegacy,
             ParkLuaDirectory
         };
 
