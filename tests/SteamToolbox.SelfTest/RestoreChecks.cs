@@ -21,7 +21,7 @@ namespace SteamToolbox.SelfTest
                 "SteamToolbox-restore-" + Guid.NewGuid().ToString("N"));
             try
             {
-                RunCore(check, root);
+                RunCore((name, passed) => check(name, passed, null), root);
             }
             catch (Exception ex)
             {
@@ -34,7 +34,7 @@ namespace SteamToolbox.SelfTest
         }
 
         private static void RunCore(
-            Action<string, bool, string> check,
+            Action<string, bool> check,
             string root)
         {
             string steamRoot = Path.Combine(root, "steam");
