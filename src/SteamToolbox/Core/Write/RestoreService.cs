@@ -47,6 +47,11 @@ namespace SteamToolbox.Core.Write
                     false);
             }
 
+            if (!SimulationRootGuard.IsMarked(steamRoot))
+                return Fail(
+                    RestoreStatus.RejectedSimulationRoot,
+                    "模拟根缺少有效标记，或发现 steam.exe；拒绝恢复");
+
             if (reference == null)
                 return Fail(RestoreStatus.RejectedInvalidArgument, "备份引用为空");
 

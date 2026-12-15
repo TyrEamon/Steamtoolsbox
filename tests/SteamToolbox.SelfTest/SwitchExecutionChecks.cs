@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using SteamToolbox.Core.Backup;
 using SteamToolbox.Core.Switching;
+using SteamToolbox.Core.Write;
 
 namespace SteamToolbox.SelfTest
 {
@@ -223,6 +224,29 @@ namespace SteamToolbox.SelfTest
             Action<string, bool> check,
             string root)
         {
+            Scenario unmarked = CreateScenario(
+                Path.Combine(root, "unmarked"), true, false);
+            File.Delete(Path.Combine(
+                unmarked.SteamRoot, SimulationRootGuard.MarkerFileName));
+            SwitchExecutionResult unmarkedResult = SwitchExecutionService.Execute(
+                SwitchPreset.Main, unmarked.SteamRoot,
+                unmarked.DataRoot, unmarked.BackupRoot, true);
+            check("切换执行：无模拟标记时拒绝且 K1 不移动",
+                unmarkedResult.Status == SwitchExecutionStatus.RejectedSimulationRoot
+                && File.Exists(unmarked.RootDll)
+                && !File.Exists(unmarked.ParkDll));
+
+            Scenario looksReal = CreateScenario(
+                Path.Combine(root, "steam-exe-present"), true, false);
+            File.WriteAllText(Path.Combine(looksReal.SteamRoot, "steam.exe"), "fictional");
+            SwitchExecutionResult looksRealResult = SwitchExecutionService.Execute(
+                SwitchPreset.Main, looksReal.SteamRoot,
+                looksReal.DataRoot, looksReal.BackupRoot, true);
+            check("切换执行：出现 steam.exe 时即使有标记也拒绝",
+                looksRealResult.Status == SwitchExecutionStatus.RejectedSimulationRoot
+                && File.Exists(looksReal.RootDll)
+                && !File.Exists(looksReal.ParkDll));
+
             Scenario targetExists = CreateScenario(
                 Path.Combine(root, "target-exists"), true, true);
             byte[] rootBefore = File.ReadAllBytes(targetExists.RootDll);
@@ -402,6 +426,9 @@ namespace SteamToolbox.SelfTest
             fixture.K1Bytes = Utf8("fictional K1 injector bytes\r\n");
 
             Directory.CreateDirectory(fixture.ConfigDirectory);
+            File.WriteAllText(
+                Path.Combine(fixture.SteamRoot, SimulationRootGuard.MarkerFileName),
+                SimulationRootGuard.MarkerText);
             File.WriteAllBytes(
                 fixture.ConfigVdf,
                 Utf8("AppState { fictional = true; }\r\n"));

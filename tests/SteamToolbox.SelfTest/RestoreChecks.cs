@@ -45,6 +45,9 @@ namespace SteamToolbox.SelfTest
             string loginPath = Path.Combine(configDirectory, BackupStore.LoginUsersFileName);
 
             Directory.CreateDirectory(configDirectory);
+            File.WriteAllText(
+                Path.Combine(steamRoot, SimulationRootGuard.MarkerFileName),
+                SimulationRootGuard.MarkerText);
 
             byte[] configOriginal = Utf8(ValidConfig("original"));
             byte[] configPreRestore = Utf8(ValidConfig("pre-restore"));
@@ -86,6 +89,25 @@ namespace SteamToolbox.SelfTest
                 null, steamRoot, dataRoot, false);
             check("恢复：simulation=false 优先于空引用校验",
                 nullRealMode.Status == RestoreStatus.RejectedRealMode);
+
+            string markerPath = Path.Combine(
+                steamRoot, SimulationRootGuard.MarkerFileName);
+            File.Delete(markerPath);
+            RestoreResult unmarked = RestoreService.Restore(
+                configRef, steamRoot, dataRoot, true);
+            check("恢复：模拟根无标记时拒绝且目标不变",
+                unmarked.Status == RestoreStatus.RejectedSimulationRoot
+                && BytesEqual(File.ReadAllBytes(configPath), configBeforeRejected));
+            File.WriteAllText(markerPath, SimulationRootGuard.MarkerText);
+
+            string fakeSteamExe = Path.Combine(steamRoot, "steam.exe");
+            File.WriteAllText(fakeSteamExe, "fictional");
+            RestoreResult looksReal = RestoreService.Restore(
+                configRef, steamRoot, dataRoot, true);
+            check("恢复：模拟根存在 steam.exe 时拒绝且目标不变",
+                looksReal.Status == RestoreStatus.RejectedSimulationRoot
+                && BytesEqual(File.ReadAllBytes(configPath), configBeforeRejected));
+            File.Delete(fakeSteamExe);
 
             RestoreResult configResult = RestoreService.Restore(
                 configRef, steamRoot, dataRoot, true);

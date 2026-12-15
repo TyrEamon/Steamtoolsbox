@@ -15,6 +15,7 @@ namespace SteamToolbox.UI
         public bool IsSimulation;
         // 模拟模式由启动参数固定；备份页不得因设置页的临时修改而改读其他目录。
         public string SimulationSteamRoot;
+        public string SimulationDataRoot;
         public string SimulationBackupRoot;
         public List<CheckItem> Items;
         public long? S2FreeBytes;

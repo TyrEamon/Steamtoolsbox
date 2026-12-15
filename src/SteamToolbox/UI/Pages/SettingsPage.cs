@@ -328,7 +328,7 @@ namespace SteamToolbox.UI.Pages
             body.Controls.Add(new Label { Text = "关于", Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
             body.Controls.Add(Line("版本：" + ver));
             body.Controls.Add(Line("构建：GitHub Actions（windows-2025，Release，net48）"));
-            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；备份页可手动创建/校验配置快照，从备份恢复仍未开放。"));
+            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；备份页可手动创建/校验快照，仅模拟目录可恢复。"));
             body.Controls.Add(Line("说明：诊断仅报告已观测事实及其局限，不预测账号后果。"));
             p.Controls.Add(body);
             return p;

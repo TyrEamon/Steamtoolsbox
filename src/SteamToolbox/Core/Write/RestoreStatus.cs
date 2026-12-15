@@ -25,6 +25,7 @@ namespace SteamToolbox.Core.Write
         RollbackFailedSafeHalt,
         SafeHalt,
         // 追加在末尾，避免改变既有状态的数值。
-        RejectedRealMode
+        RejectedRealMode,
+        RejectedSimulationRoot
     }
 }

@@ -46,6 +46,7 @@ namespace SteamToolbox.UI
             _view.Log = log;
             _view.IsSimulation = !settings.PersistSettings;
             _view.SimulationSteamRoot = settings.SteamRoot;
+            _view.SimulationDataRoot = settings.DataRoot;
             _view.SimulationBackupRoot = settings.ResolvedBackupRoot;
             _view.ReloadExpectedProfile();
             _view.Items = new List<CheckItem>();

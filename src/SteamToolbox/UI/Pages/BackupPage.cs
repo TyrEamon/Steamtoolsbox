@@ -6,12 +6,13 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Backup;
+using SteamToolbox.Core.Write;
 
 namespace SteamToolbox.UI.Pages
 {
     /// <summary>
-    /// 备份恢复：阶段一只开放手动“创建配置快照”和“校验备份”。
-    /// 页面不自动读取目录、不自动创建快照；“从备份恢复”始终禁用。
+    /// 备份恢复：手动创建、校验快照；恢复只在显式模拟目录开放。
+    /// 页面不自动读取目录、不自动创建或恢复快照。
     /// </summary>
     public sealed class BackupPage : PageBase
     {
@@ -46,7 +47,7 @@ namespace SteamToolbox.UI.Pages
             };
             stack.Controls.Add(Theme.Title("备份恢复"));
             stack.Controls.Add(Theme.Sub(
-                "阶段一：仅手动创建/校验单个配置文件快照；从备份恢复暂不可用。"
+                "手动创建/校验单文件快照；恢复仅在模拟目录验证模式开放。"
                 + "页面不会自动执行快照、恢复或其他写入。"));
 
             stack.Controls.Add(OperationCard());
@@ -58,9 +59,11 @@ namespace SteamToolbox.UI.Pages
                 "备份只写入备份根；不修改 Steam 目录，也不删除已有文件。"
             }));
 
-            stack.Controls.Add(Card("从备份恢复（继续禁用）", new[]
+            stack.Controls.Add(Card("从备份恢复", new[]
             {
-                "阶段二才开放恢复；本页没有强制继续、跳过校验或从任意目录恢复的入口。",
+                "仅模拟目录可执行；正常模式保持禁用。先校验所选快照，再单独确认恢复。",
+                "模拟根需有 .steamtoolbox-simulation-root 标记，且不得存在 steam.exe。",
+                "恢复前强制创建 pre-restore 快照；失败即中止，没有强制继续或跳过校验入口。",
                 "崩溃后的恢复事务处理仍保持“显式选择”口径：重启后由用户选择回滚或丢弃并保留现场，默认不自动执行。",
                 "脱敏诊断报告不是备份，不能作为恢复来源。"
             }));
@@ -199,11 +202,14 @@ namespace SteamToolbox.UI.Pages
             _verify.Click += VerifyClicked;
             actionRow.Controls.Add(_verify);
 
-            _restore.Text = "从备份恢复（禁用）";
-            _restore.Width = 150;
+            _restore.Text = _v.IsSimulation
+                ? "模拟恢复所选备份（需确认）"
+                : "从备份恢复（未开放）";
+            _restore.Width = 205;
             _restore.Enabled = false;
             _restore.BackColor = Color.FromArgb(0xF0, 0xF1, 0xF3);
             _restore.ForeColor = Theme.TextSub;
+            _restore.Click += RestoreClicked;
             actionRow.Controls.Add(_restore);
             body.Controls.Add(actionRow);
 
@@ -352,6 +358,7 @@ namespace SteamToolbox.UI.Pages
                     + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）",
                     "创建完成；未修改 Steam 目录。");
                 ApplyFeedback(Theme.Ok);
+                UpdateButtonState();
                 Log("backup.create",
                     "object", reference.ObjectName,
                     "snapshotId", reference.SnapshotId,
@@ -409,6 +416,7 @@ namespace SteamToolbox.UI.Pages
                     + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）",
                     "校验通过；未修改任何文件。");
                 ApplyFeedback(Theme.Ok);
+                UpdateButtonState();
                 Log("backup.verify",
                     "object", reference.ObjectName,
                     "snapshotId", reference.SnapshotId,
@@ -424,6 +432,112 @@ namespace SteamToolbox.UI.Pages
             {
                 if (IsDisposed) return;
                 ShowUnexpected("校验未完成", ex, "backup.verify", objectName, snapshotId);
+            }
+            finally
+            {
+                if (!IsDisposed) SetBusy(false, null);
+            }
+        }
+
+        private async void RestoreClicked(object sender, EventArgs e)
+        {
+            if (_busy || !_v.IsSimulation || !_feedback.IsVerified) return;
+
+            string steamRoot, backupRoot, error;
+            if (!TryGetRoots(out steamRoot, out backupRoot, out error))
+            {
+                ShowInputError(error);
+                return;
+            }
+            string dataRoot = _v.SimulationDataRoot;
+            string objectName = SelectedObject();
+            string snapshotId = _snapshot.SelectedItem as string;
+            if (string.IsNullOrWhiteSpace(dataRoot)
+                || !BackupStore.IsSupportedObject(objectName)
+                || string.IsNullOrEmpty(snapshotId)
+                || _snapshot.Items.IndexOf(snapshotId) < 0)
+            {
+                ShowInputError("模拟目录或所选快照无效；请重新校验备份。");
+                return;
+            }
+            if (!SimulationRootGuard.IsMarked(steamRoot))
+            {
+                ShowInputError("模拟根缺少 .steamtoolbox-simulation-root 标记，或发现 steam.exe；恢复未开始。");
+                return;
+            }
+
+            string target = System.IO.Path.Combine(steamRoot, "config", objectName);
+            string confirm = "仅在模拟目录执行恢复：\r\n\r\n"
+                + "目标：" + target + "\r\n"
+                + "快照 ID：" + snapshotId + "\r\n\r\n"
+                + "将先重新校验备份并创建还原前快照，然后替换模拟目标文件。"
+                + "若快照或校验失败，操作会中止；不会修改真实 Steam 目录。\r\n\r\n确认恢复？";
+            if (MessageBox.Show(
+                this, confirm, "确认模拟恢复", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                _feedback.ResetForSelection(snapshotId);
+                ApplyFeedback(Theme.TextSub);
+                UpdateButtonState();
+                return;
+            }
+
+            int generation = ++_generation;
+            SetBusy(true, "正在模拟目录中恢复并校验…");
+            try
+            {
+                RestoreResult result = await Task.Run(() =>
+                {
+                    BackupRef reference = BackupStore.VerifyAt(
+                        backupRoot, objectName, snapshotId);
+                    return RestoreService.Restore(
+                        reference, steamRoot, dataRoot, true);
+                });
+                if (IsDisposed || generation != _generation) return;
+
+                if (result.Succeeded)
+                {
+                    _feedback.ResetText(
+                        "模拟恢复完成；目标已与所选快照校验一致。\r\n"
+                        + "还原前快照 ID：" + result.PreRestoreSnapshotId + "\r\n"
+                        + "事务 ID：" + result.TransactionId,
+                        "仅模拟目录已恢复；真实目录未修改。");
+                    ApplyFeedback(Theme.Ok);
+                }
+                else
+                {
+                    _feedback.ResetText(
+                        "模拟恢复未完成：" + result.Message + "\r\n"
+                        + "状态：" + result.Status,
+                        result.SafeHalt
+                            ? "已进入 SAFE_HALT；保留事务现场，停止后续写入。"
+                            : "未提交恢复；检查备份与事务记录后再操作。");
+                    ApplyFeedback(Theme.Bad);
+                    if (result.SafeHalt)
+                    {
+                        MessageBox.Show(this,
+                            "模拟恢复回滚失败，保留现场。请停止写入并检查以下本地路径：\r\n"
+                            + string.Join("\r\n", result.SafeHaltPaths),
+                            "SAFE_HALT", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+                Log("backup.restore.simulation",
+                    "object", objectName,
+                    "snapshotId", snapshotId,
+                    "result", result.Status.ToString());
+            }
+            catch (BackupException ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowFailure("模拟恢复被拒绝", ex,
+                    "backup.restore.simulation", objectName, snapshotId);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowUnexpected("模拟恢复未完成", ex,
+                    "backup.restore.simulation", objectName, snapshotId);
             }
             finally
             {
@@ -548,12 +662,14 @@ namespace SteamToolbox.UI.Pages
             {
                 _status.Text = status;
             }
+            if (!busy) UpdateButtonState();
         }
 
         private void UpdateButtonState()
         {
             _verify.Enabled = !_busy && _snapshot.SelectedIndex >= 0;
-            _restore.Enabled = false;
+            _restore.Enabled = !_busy && _v.IsSimulation
+                && _feedback.IsVerified && _snapshot.SelectedIndex >= 0;
         }
 
         private void ApplyFeedback(Color color)

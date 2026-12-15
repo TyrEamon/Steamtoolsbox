@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using SteamToolbox.Core.Backup;
+using SteamToolbox.Core.Write;
 
 namespace SteamToolbox.Core.Switching
 {
@@ -63,6 +64,11 @@ namespace SteamToolbox.Core.Switching
             {
                 return Fail(status, message);
             }
+
+            if (!SimulationRootGuard.IsMarked(paths.SteamRoot))
+                return Fail(
+                    SwitchExecutionStatus.RejectedSimulationRoot,
+                    "模拟根缺少有效标记，或发现 steam.exe；拒绝切换");
 
             byte[] sourceBytes;
             string sourceSha256;
