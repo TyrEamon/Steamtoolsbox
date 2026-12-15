@@ -104,6 +104,7 @@ namespace SteamToolbox.UI.Pages
             var body = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
+                AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 Width = 840
@@ -689,6 +690,7 @@ namespace SteamToolbox.UI.Pages
             var body = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
+                AutoScroll = true,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 Width = 840
