@@ -162,16 +162,24 @@ namespace SteamToolbox.UI
 
         private void ShowSwitchPreview(SwitchPreset preset)
         {
-            // 本切片只生成纯数据计划；没有写入、移动、复制或进程操作。
-            // OST 源目录尚无设置入口（SettingsPage 明确不提供第三方工具路径），
-            // 因此先生成只读计划，由计划明确列出阻断和待确认项。
+            // 完整预设仍为只读计划；窗体只开放已实现且有显式标记保护的模拟 K1 切片。
             SwitchPlan plan = SwitchPlanBuilder.Build(
                 preset,
                 _settings.SteamRoot,
                 null,
                 new SwitchFileSystemProbe());
-            using (var dialog = new SwitchPreviewForm(plan))
+            bool executionAttempted;
+            using (var dialog = new SwitchPreviewForm(
+                plan,
+                _view.IsSimulation,
+                _settings.SteamRoot,
+                _settings.DataRoot,
+                _settings.ResolvedBackupRoot))
+            {
                 dialog.ShowDialog(this);
+                executionAttempted = dialog.ExecutionAttempted;
+            }
+            if (executionAttempted) RunDiagnostics(false);
         }
 
         private void Navigate(int index)
