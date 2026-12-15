@@ -49,9 +49,9 @@ namespace SteamToolbox.Core.Diag
 
     /// <summary>
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
-    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/A1/S1/S2/S3/A3 默认执行；C5/C6 仅全面诊断执行。其余项只返回明确的占位。
+    /// P1/E1/E2/K1/K2/K3/C1/C2/C3/C4/A1/S1/S2/S3/A3 默认执行；C5/C6 仅全面诊断执行。其余项只返回明确的占位。
     /// 未注入事实来源时使用 Disabled 来源，绝不读取本机进程；只探测调用方传入的根目录，不写日志。
-    /// 可选的 ExpectedProfile 只映射资料明确的 K1/K2 期望，不把期望当成实际，也不读写 state.json。
+    /// 可选的 ExpectedProfile 只映射资料明确的 K1/K2 与 E2“一致”期望，不把期望当成实际，也不读写 state.json。
     /// </summary>
     public static class DiagnosticsRunner
     {
@@ -151,6 +151,9 @@ namespace SteamToolbox.Core.Diag
             ExpectedProfile expectedProfile)
         {
             var run = new DiagnosticsRun(full);
+            // E1/E2 必须消费同一份模块事实快照；不能在两个 catalog 项里各 Read 一次。
+            LoadedModuleEvaluation loadedModules = LoadedModuleProbe.ProbeE1AndE2(
+                steamRoot, moduleFacts, expectedProfile);
 
             foreach (DiagnosticDefinition definition in DiagnosticCatalog.Items)
             {
@@ -239,7 +242,10 @@ namespace SteamToolbox.Core.Diag
                         }
                         break;
                     case DiagnosticProbeKind.E1:
-                        probe = LoadedModuleProbe.ProbeE1(steamRoot, moduleFacts);
+                        probe = loadedModules.E1;
+                        break;
+                    case DiagnosticProbeKind.E2:
+                        probe = loadedModules.E2;
                         break;
                 }
 
@@ -254,13 +260,22 @@ namespace SteamToolbox.Core.Diag
         }
 
         /// <summary>
-        /// 只给资料明确、不会随运行状态误判的 K1/K2 填期望；K3/P1/C4/E 等保持 null。
+        /// 只给资料明确、不会随运行状态误判的 K1/K2 填期望；E2 的期望固定为“一致”，
+        /// 但仅大号 profile 且 Applicable 时非空。K3/P1/C4/E1/E3 等保持 null。
         /// 该字段只表达目标 profile，不把期望当成实际结果。
         /// </summary>
         private static void ApplyExpected(CheckItem item, ExpectedProfile profile)
         {
             if (item == null) return;
             item.Expected = null;
+
+            if (item.Id == "E2"
+                && item.App == Applicability.Applicable
+                && profile == ExpectedProfile.Main)
+            {
+                item.Expected = CheckResult.Present;
+            }
+
             if (profile == ExpectedProfile.Unset) return;
 
             if (profile == ExpectedProfile.Main)

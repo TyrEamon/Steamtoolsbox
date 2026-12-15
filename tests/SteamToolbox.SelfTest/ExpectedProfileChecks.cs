@@ -205,16 +205,21 @@ namespace SteamToolbox.SelfTest
             DiagnosticsRun run = DiagnosticsRunner.Run(root, false, profile);
             CheckItem k1 = Find(run.Items, "K1");
             CheckItem k2 = Find(run.Items, "K2");
-            bool onlyK1K2 = true;
+            CheckItem e2 = Find(run.Items, "E2");
+            bool otherExpected = false;
             foreach (CheckItem item in run.Items)
             {
-                if (item.Id == "K1" || item.Id == "K2") continue;
-                if (item.Expected.HasValue) onlyK1K2 = false;
+                if (item.Id == "K1" || item.Id == "K2" || item.Id == "E2") continue;
+                if (item.Expected.HasValue) otherExpected = true;
             }
-            check("profile " + ExpectedProfiles.Display(profile) + " 只映射 K1/K2 期望",
+            check("profile " + ExpectedProfiles.Display(profile) + " 只映射 K1/K2/E2 期望",
                 k1 != null && k1.Expected == expectedK1
                 && k2 != null && k2.Expected == expectedK2
-                && onlyK1K2);
+                && e2 != null
+                && e2.Expected == (profile == ExpectedProfile.Main
+                    ? CheckResult.Present
+                    : (CheckResult?)null)
+                && !otherExpected);
         }
 
         private static CheckItem Find(IList<CheckItem> items, string id)

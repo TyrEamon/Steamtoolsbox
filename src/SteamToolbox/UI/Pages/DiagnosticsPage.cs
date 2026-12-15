@@ -110,7 +110,9 @@ namespace SteamToolbox.UI.Pages
                     {
                         it.Key ? "★ " + it.Id + "  " + it.Name : "   " + it.Id + "  " + it.Name,
                         _v.ResultText(it),
-                        it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—",
+                        it.Id == "E2" && it.Expected == CheckResult.Present
+                            ? "一致"
+                            : (it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—"),
                         CheckItem.ConformanceText(it.ConformanceKind),
                         CheckItem.EvidenceText(it.Evi)
                     });

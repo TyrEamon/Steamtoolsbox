@@ -18,6 +18,7 @@ namespace SteamToolbox.Core.Diag
         C5,
         C6,
         E1,
+        E2,
         S1,
         S2,
         S3,
@@ -81,7 +82,7 @@ namespace SteamToolbox.Core.Diag
 
                 // D3 加载态
                 new DiagnosticDefinition("E1", "Steam 已加载模块的来源路径", GLoaded, true, false, DiagnosticProbeKind.E1),
-                new DiagnosticDefinition("E2", "期望状态 vs 实际加载是否一致", GLoaded, true, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("E2", "期望状态 vs 实际加载是否一致", GLoaded, true, false, DiagnosticProbeKind.E2),
                 new DiagnosticDefinition("E3", "加载模块的签名/哈希一致性", GLoaded, false, true, DiagnosticProbeKind.None),
 
                 // D4 配置与痕迹

@@ -80,6 +80,11 @@ namespace SteamToolbox.UI
                 return S3EntryCount.Value.ToString(CultureInfo.InvariantCulture)
                     + " 条 · " + FormatByteQuantity(S3TotalBytes.Value);
             }
+            if (item.Id == "E2")
+            {
+                if (item.Result == CheckResult.Present) return "一致";
+                if (item.Result == CheckResult.Absent) return "偏离";
+            }
             return CheckItem.ResultText(item.Result);
         }
 

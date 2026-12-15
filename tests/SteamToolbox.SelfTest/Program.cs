@@ -11,6 +11,7 @@ using System.Text;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
+using SteamToolbox.Core.State;
 using SteamToolbox.Data;
 using SteamToolbox.UI;
 
@@ -19,8 +20,8 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
-    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
-    /// P1/E1 只使用虚构进程/模块事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
+    /// P1/E1/E2/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1/E1/E2 只使用虚构进程/模块事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
     /// </summary>
     internal static class Program
     {
@@ -82,13 +83,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变",
+                Check("P1/E1/E2/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/E1/E2/K1/K2/K3/C1/C2/C3/C4/C5/C6/A1/A3/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -402,6 +403,19 @@ namespace SteamToolbox.SelfTest
                 e1Text.IndexOf("安全", StringComparison.Ordinal) < 0
                 && e1Text.IndexOf("一致", StringComparison.Ordinal) < 0
                 && e1Text.IndexOf("探测尚未接入", StringComparison.Ordinal) < 0);
+
+            var e2Consistent = It("E2", true, CheckResult.Present,
+                CheckResult.Present, Evidence.Verified);
+            Check("SessionView E2 Present -> 一致",
+                view.ResultText(e2Consistent) == "一致");
+            var e2Deviation = It("E2", true, CheckResult.Absent,
+                CheckResult.Present, Evidence.Verified);
+            Check("SessionView E2 Absent -> 偏离",
+                view.ResultText(e2Deviation) == "偏离");
+            var e2Unknown = It("E2", true, CheckResult.Unknown,
+                CheckResult.Present, Evidence.Unknown);
+            Check("SessionView E2 Unknown -> 未判定文案",
+                view.ResultText(e2Unknown) == "未知");
         }
 
         private static void DiagnosticLogChecks()
@@ -1685,6 +1699,111 @@ namespace SteamToolbox.SelfTest
                 && present.Evi == Evidence.Verified
                 && present.Basis == "来自所选 Steam 根的已知目标模块 1 个");
 
+            var pairSource = new CountingModuleFactSource(ModuleFactResult.Available(
+                new[] { targetFromRoot }));
+            LoadedModuleEvaluation pairPresent = LoadedModuleProbe.ProbeE1AndE2(
+                root, pairSource, ExpectedProfile.Main);
+            Check("E1/E2 共享同一次模块事实快照",
+                pairSource.Reads == 1
+                && pairPresent.E1.Result == CheckResult.Present
+                && pairPresent.E2.Result == CheckResult.Absent
+                && pairPresent.E2.Expected == CheckResult.Present
+                && pairPresent.E2.Evi == Evidence.Verified
+                && pairPresent.E2.ConformanceKind == Conformance.Deviate);
+            var legacySource = new CountingModuleFactSource(
+                ModuleFactResult.Available(new[] { targetFromRoot }));
+            CheckItem legacyE1 = LoadedModuleProbe.ProbeE1(root, legacySource);
+            Check("E1 独立入口仍只读一次且不附带 E2",
+                legacyE1.Id == "E1"
+                && legacySource.Reads == 1
+                && legacyE1.Result == CheckResult.Present
+                && !legacyE1.Expected.HasValue);
+            Check("E2 大号 + 根内目标模块 -> 偏离且依据不含敏感内容",
+                pairPresent.E2.App == Applicability.Applicable
+                && pairPresent.E2.Basis.Contains("不一致")
+                && E1BasisSafe(pairPresent.E2));
+
+            var pairAbsentSource = new CountingModuleFactSource(
+                ModuleFactResult.Available(new ModuleFact[0]));
+            LoadedModuleEvaluation pairAbsent = LoadedModuleProbe.ProbeE1AndE2(
+                root, pairAbsentSource, ExpectedProfile.Main);
+            Check("E2 大号 + 无根内目标模块 -> 一致",
+                pairAbsentSource.Reads == 1
+                && pairAbsent.E1.Result == CheckResult.Absent
+                && pairAbsent.E2.Result == CheckResult.Present
+                && pairAbsent.E2.Expected == CheckResult.Present
+                && pairAbsent.E2.Evi == Evidence.Verified
+                && pairAbsent.E2.ConformanceKind == Conformance.Conform
+                && pairAbsent.E2.Basis.Contains("一致"));
+
+            var pairUnset = LoadedModuleProbe.ProbeE1AndE2(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { targetFromRoot })), ExpectedProfile.Unset);
+            Check("E2 未设置 profile -> Unknown 且不编造一致/偏离",
+                pairUnset.E2.Result == CheckResult.Unknown
+                && pairUnset.E2.Evi == Evidence.Unknown
+                && !pairUnset.E2.Expected.HasValue
+                && pairUnset.E2.Basis.Contains("未设置"));
+
+            var pairSt = LoadedModuleProbe.ProbeE1AndE2(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { targetFromRoot })), ExpectedProfile.AltSt);
+            var pairOst = LoadedModuleProbe.ProbeE1AndE2(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { targetFromRoot })), ExpectedProfile.AltOst);
+            Check("E2 ST/OST 加载映射未证实 -> Unknown",
+                pairSt.E2.Result == CheckResult.Unknown
+                && pairOst.E2.Result == CheckResult.Unknown
+                && pairSt.E2.Basis.Contains("未证实")
+                && pairOst.E2.Basis.Contains("未证实")
+                && !pairSt.E2.Expected.HasValue
+                && !pairOst.E2.Expected.HasValue);
+
+            var pairNotRunning = LoadedModuleProbe.ProbeE1AndE2(
+                root, new FakeModuleFactSource(ModuleFactResult.NotRunning()),
+                ExpectedProfile.Main);
+            Check("E2 Steam 未运行 -> NotApplicable",
+                pairNotRunning.E1.App == Applicability.NotApplicable
+                && pairNotRunning.E2.App == Applicability.NotApplicable
+                && pairNotRunning.E2.Result == CheckResult.Unknown
+                && !pairNotRunning.E2.Expected.HasValue);
+
+            var pairSimulation = LoadedModuleProbe.ProbeE1AndE2(
+                root, ModuleFactSources.Simulation, ExpectedProfile.Main);
+            Check("E2 模拟模式 -> Unknown 且不编造一致/偏离",
+                pairSimulation.E2.Result == CheckResult.Unknown
+                && pairSimulation.E2.Evi == Evidence.Unknown
+                && pairSimulation.E2.Basis.Contains("模拟")
+                && pairSimulation.E2.Expected == CheckResult.Present);
+
+            var pairQueryFailed = LoadedModuleProbe.ProbeE1AndE2(
+                root, new FakeModuleFactSource(ModuleFactResult.QueryFailed()),
+                ExpectedProfile.Main);
+            Check("E2 模块事实不可读 -> Unknown",
+                pairQueryFailed.E2.Result == CheckResult.Unknown
+                && pairQueryFailed.E2.Basis == "模块枚举失败");
+
+            var pairInvalidRoot = LoadedModuleProbe.ProbeE1AndE2(
+                Path.Combine(fixtures, "c1-missing-root"),
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })),
+                ExpectedProfile.Main);
+            Check("E2 E1 未得到 Verified 结果 -> Unknown",
+                pairInvalidRoot.E1.Result == CheckResult.Unknown
+                && pairInvalidRoot.E2.Result == CheckResult.Unknown
+                && pairInvalidRoot.E2.Evi == Evidence.Unknown
+                && pairInvalidRoot.E2.Expected == CheckResult.Present
+                && pairInvalidRoot.E2.Basis == "E1 未得到可核对的模块来源");
+            Check("E2 依据不含路径/模块名/PID/用户名/异常",
+                E1BasisSafe(pairPresent.E2)
+                && E1BasisSafe(pairAbsent.E2)
+                && E1BasisSafe(pairUnset.E2)
+                && E1BasisSafe(pairSt.E2)
+                && E1BasisSafe(pairOst.E2)
+                && E1BasisSafe(pairNotRunning.E2)
+                && E1BasisSafe(pairSimulation.E2)
+                && E1BasisSafe(pairQueryFailed.E2)
+                && E1BasisSafe(pairInvalidRoot.E2));
+
             var systemOnly = LoadedModuleProbe.ProbeE1(
                 root, new FakeModuleFactSource(ModuleFactResult.Available(
                     new[]
@@ -1855,6 +1974,35 @@ namespace SteamToolbox.SelfTest
                 && runnerE1Item.Evi == Evidence.Verified
                 && runnerP1Item != null
                 && runnerP1Item.Result == CheckResult.Unknown);
+
+            var runnerPairSource = new CountingModuleFactSource(
+                ModuleFactResult.Available(new[] { targetFromRoot }));
+            DiagnosticsRun runnerMain = DiagnosticsRunner.Run(
+                root, false, ProcessFactSources.Default, runnerPairSource,
+                ExpectedProfile.Main);
+            CheckItem runnerMainE1 = FindItem(runnerMain.Items, "E1");
+            CheckItem runnerMainE2 = FindItem(runnerMain.Items, "E2");
+            Check("Runner 大号 profile 使用同一次模块快照判 E2 偏离",
+                runnerPairSource.Reads == 1
+                && runnerMainE1 != null
+                && runnerMainE1.Result == CheckResult.Present
+                && runnerMainE2 != null
+                && runnerMainE2.Result == CheckResult.Absent
+                && runnerMainE2.Expected == CheckResult.Present
+                && runnerMainE2.Evi == Evidence.Verified
+                && E1BasisSafe(runnerMainE2));
+
+            var runnerAltSource = new CountingModuleFactSource(
+                ModuleFactResult.Available(new[] { targetFromRoot }));
+            DiagnosticsRun runnerAlt = DiagnosticsRunner.Run(
+                root, false, ProcessFactSources.Default, runnerAltSource,
+                ExpectedProfile.AltSt);
+            CheckItem runnerAltE2 = FindItem(runnerAlt.Items, "E2");
+            Check("Runner 小号-ST 不判 E2 一致/偏离",
+                runnerAltSource.Reads == 1
+                && runnerAltE2 != null
+                && runnerAltE2.Result == CheckResult.Unknown
+                && !runnerAltE2.Expected.HasValue);
 
             Check("E1 依据不含路径/模块名/PID/用户名/异常",
                 E1BasisSafe(notRunning)
@@ -2463,8 +2611,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 16 真实探测 / 6 占位",
-                catalogReal == 16 && catalog.Count - catalogReal == 6);
+            Check("Catalog 17 真实探测 / 5 占位",
+                catalogReal == 17 && catalog.Count - catalogReal == 5);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -2478,6 +2626,11 @@ namespace SteamToolbox.SelfTest
             Check("Catalog A1 已接入真实探测，A2 仍为占位",
                 catalogA1 != null && catalogA1.Probe == DiagnosticProbeKind.A1
                 && catalogA2 != null && catalogA2.Probe == DiagnosticProbeKind.None);
+            DiagnosticDefinition catalogE2 = null;
+            foreach (var definition in catalog)
+                if (definition.Id == "E2") catalogE2 = definition;
+            Check("Catalog E2 已接入真实探测",
+                catalogE2 != null && catalogE2.Probe == DiagnosticProbeKind.E2);
 
             int defaultExecuted = CountExecutedDefinitions(catalog, false);
             int defaultPlaceholders = catalog.Count - defaultExecuted;
@@ -2486,9 +2639,9 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 14 项真实定义 / 8 项占位",
-                defaultExecuted == 14 && defaultPlaceholders == 8);
-            Check("Runner default 10 项有确定结果 / P1/E1 未注入 Unknown",
+            Check("Runner default 15 项真实定义 / 7 项占位",
+                defaultExecuted == 15 && defaultPlaceholders == 7);
+            Check("Runner default 10 项有确定结果 / P1/E1/E2 未注入 Unknown",
                 run.Items.Count - defaultUnresolved == 10);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
@@ -2512,7 +2665,7 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 8 项 Unknown（含 P1/E1 未注入）",
+            Check("Runner default 其余 8 项 Unknown（含 P1/E1/E2 未注入）",
                 CountResult(run.Items, CheckResult.Unknown) == 8);
             CheckItem runnerP1 = FindItem(run.Items, "P1");
             Check("Runner default P1 不读取本机进程且 Unknown/Unknown",
@@ -2528,6 +2681,14 @@ namespace SteamToolbox.SelfTest
                 && runnerE1.Evi == Evidence.Unknown
                 && runnerE1.Basis == "未注入模块事实来源"
                 && runnerE1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
+            CheckItem runnerE2 = FindItem(run.Items, "E2");
+            Check("Runner default E2 未注入且 Unknown/Unknown，期望为空",
+                runnerE2 != null
+                && runnerE2.Result == CheckResult.Unknown
+                && runnerE2.Evi == Evidence.Unknown
+                && !runnerE2.Expected.HasValue
+                && runnerE2.Basis == "未注入模块事实来源"
+                && runnerE2.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
             CheckItem runnerC2 = FindItem(run.Items, "C2");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
@@ -2620,11 +2781,11 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 16 项真实定义 / 6 项占位",
-                fullExecuted == 16 && fullPlaceholders == 6);
-            Check("Runner full 12 项有确定结果 / P1/E1 未注入 Unknown",
+            Check("Runner full 17 项真实定义 / 5 项占位",
+                fullExecuted == 17 && fullPlaceholders == 5);
+            Check("Runner full 12 项有确定结果 / P1/E1/E2 未注入 Unknown",
                 full.Items.Count - fullUnresolved == 12);
-            Check("Runner full 10 项 Unknown（含 P1/E1 未注入）",
+            Check("Runner full 10 项 Unknown（含 P1/E1/E2 未注入）",
                 CountResult(full.Items, CheckResult.Unknown) == 10);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
@@ -2645,6 +2806,13 @@ namespace SteamToolbox.SelfTest
                 && fullE1.Evi == Evidence.Unknown
                 && fullE1.Basis == "未注入模块事实来源"
                 && fullE1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
+            CheckItem fullE2 = FindItem(full.Items, "E2");
+            Check("Runner full E2 未注入且 Unknown/Unknown，期望为空",
+                fullE2 != null
+                && fullE2.Result == CheckResult.Unknown
+                && fullE2.Evi == Evidence.Unknown
+                && !fullE2.Expected.HasValue
+                && fullE2.Basis == "未注入模块事实来源");
             CheckItem fullC2 = FindItem(full.Items, "C2");
             CheckItem fullC3 = FindItem(full.Items, "C3");
             CheckItem fullC5 = FindItem(full.Items, "C5");
@@ -3068,6 +3236,24 @@ namespace SteamToolbox.SelfTest
             public ModuleFactResult Read()
             {
                 throw new InvalidOperationException("must not leak");
+            }
+        }
+
+        private sealed class CountingModuleFactSource : IModuleFactSource
+        {
+            private readonly ModuleFactResult _result;
+
+            public int Reads { get; private set; }
+
+            public CountingModuleFactSource(ModuleFactResult result)
+            {
+                _result = result;
+            }
+
+            public ModuleFactResult Read()
+            {
+                Reads++;
+                return _result;
             }
         }
 

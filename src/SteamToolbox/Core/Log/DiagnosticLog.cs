@@ -110,8 +110,8 @@ namespace SteamToolbox.Core.Log
                 sb.AppendLine("  组: " + SingleLine(item.Group));
                 sb.AppendLine("  关键项: " + (item.Key ? "是" : "否"));
                 sb.AppendLine("  适用性: " + (item.App == Applicability.Applicable ? "适用" : "不适用"));
-                sb.AppendLine("  结果: " + (item.App == Applicability.NotApplicable ? "—" : CheckItem.ResultText(item.Result)));
-                sb.AppendLine("  期望: " + ExpectedText(item.Expected));
+                sb.AppendLine("  结果: " + ResultTextForLog(item));
+                sb.AppendLine("  期望: " + ExpectedText(item));
                 sb.AppendLine("  符合性: " + CheckItem.ConformanceText(item.ConformanceKind));
                 sb.AppendLine("  证据: " + CheckItem.EvidenceText(item.Evi));
                 sb.AppendLine("  Basis: " + SingleLine(item.Basis));
@@ -121,9 +121,23 @@ namespace SteamToolbox.Core.Log
             return sb.ToString();
         }
 
-        private static string ExpectedText(CheckResult? expected)
+        private static string ResultTextForLog(CheckItem item)
         {
-            return expected.HasValue ? CheckItem.ResultText(expected.Value) : "未设置";
+            if (item.App == Applicability.NotApplicable) return "—";
+            if (item.Id == "E2")
+            {
+                if (item.Result == CheckResult.Present) return "一致";
+                if (item.Result == CheckResult.Absent) return "偏离";
+            }
+            return CheckItem.ResultText(item.Result);
+        }
+
+        private static string ExpectedText(CheckItem item)
+        {
+            if (item.Id == "E2" && item.Expected == CheckResult.Present) return "一致";
+            return item.Expected.HasValue
+                ? CheckItem.ResultText(item.Expected.Value)
+                : "未设置";
         }
 
         private static string SingleLine(string value)
