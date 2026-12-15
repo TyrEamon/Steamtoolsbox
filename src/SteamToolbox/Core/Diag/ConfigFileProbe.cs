@@ -301,6 +301,115 @@ namespace SteamToolbox.Core.Diag
             }
         }
 
+        /// <summary>
+        /// 有界读取配置原文，供 C5 用独立 VDF 扫描器定位键值；不解析外部引用。
+        /// 文件缺失与存在但不可读分别返回 Missing / IoError。
+        /// </summary>
+        internal static VdfReadResult ReadText(
+            string steamRoot, string relativePath, out string text)
+        {
+            text = null;
+            if (string.IsNullOrWhiteSpace(steamRoot))
+            {
+                return Fail(VdfReadStatus.RootUnavailable, "Steam 根路径为空");
+            }
+
+            string rootReason;
+            if (!TryCheckRoot(steamRoot, out rootReason))
+            {
+                return Fail(VdfReadStatus.RootUnavailable, rootReason);
+            }
+
+            string path;
+            string pathReason;
+            if (!TryCombine(steamRoot, relativePath, out path, out pathReason))
+            {
+                return Fail(VdfReadStatus.RootUnavailable, pathReason);
+            }
+
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    return Fail(VdfReadStatus.IoError, "同名路径是目录而非文件");
+                }
+
+                long length = new FileInfo(path).Length;
+                if (length > MaxBytes)
+                {
+                    return Fail(VdfReadStatus.TooLarge, "文件超过读取上限");
+                }
+
+                using (var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(
+                    stream, new UTF8Encoding(false, true), true))
+                {
+                    var textBuilder = new StringBuilder(
+                        (int)Math.Min(length, 4096L));
+                    var buffer = new char[8192];
+                    int read;
+                    while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (textBuilder.Length > MaxBytes - read)
+                        {
+                            return Fail(VdfReadStatus.TooLarge, "文件超过读取上限");
+                        }
+                        textBuilder.Append(buffer, 0, read);
+                    }
+                    text = textBuilder.ToString();
+                    return new VdfReadResult { Status = VdfReadStatus.Ok };
+                }
+            }
+            catch (FileNotFoundException)
+            {
+                string reason;
+                if (TryCheckRoot(steamRoot, out reason))
+                {
+                    return Fail(VdfReadStatus.Missing, null);
+                }
+                return Fail(VdfReadStatus.RootUnavailable, reason);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                string reason;
+                if (TryCheckRoot(steamRoot, out reason))
+                {
+                    return Fail(VdfReadStatus.Missing, null);
+                }
+                return Fail(VdfReadStatus.RootUnavailable, reason);
+            }
+            catch (DecoderFallbackException)
+            {
+                return Fail(VdfReadStatus.IoError, "文件不是有效 UTF-8");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Fail(VdfReadStatus.IoError, "无权限读取文件");
+            }
+            catch (SecurityException)
+            {
+                return Fail(VdfReadStatus.IoError, "无权限读取文件");
+            }
+            catch (PathTooLongException)
+            {
+                return Fail(VdfReadStatus.IoError, "探测路径过长");
+            }
+            catch (NotSupportedException)
+            {
+                return Fail(VdfReadStatus.IoError, "路径格式不受支持");
+            }
+            catch (IOException)
+            {
+                return Fail(VdfReadStatus.IoError, "读取文件失败");
+            }
+            catch (ArgumentException)
+            {
+                return Fail(VdfReadStatus.IoError, "路径无效");
+            }
+        }
+
         private static bool TryCheckRoot(string root, out string reason)
         {
             reason = null;

@@ -18,7 +18,7 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
-    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// P1/E1 只使用虚构进程/模块事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
     /// </summary>
     internal static class Program
@@ -52,6 +52,7 @@ namespace SteamToolbox.SelfTest
             K2ProbeChecks();
             K3ProbeChecks();
             ConfigFileProbeChecks();
+            MachineTokenProbeChecks();
             InjectionTraceProbeChecks();
             ProcessFactChecks();
             LoadedModuleProbeChecks();
@@ -76,13 +77,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -895,6 +896,231 @@ namespace SteamToolbox.SelfTest
                 && item.Basis.IndexOf(fixtures, StringComparison.OrdinalIgnoreCase) < 0
                 && item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
                 && item.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0;
+        }
+
+        private static void MachineTokenProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            var c5 = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c5-valid"));
+            Check("C5 RememberedMachineID -> Present/Inferred",
+                c5.Result == CheckResult.Present && c5.Evi == Evidence.Inferred);
+            Check("C5 元数据与空期望",
+                c5.Id == "C5" && !c5.Key && c5.Group == "配置与痕迹"
+                && !c5.Expected.HasValue && c5.App == Applicability.Applicable);
+            Check("C5 逐条 exp 计数（4 条 / 可解析 2 条 / 过期 1 条 / 不可用 2 条）",
+                c5.Basis.Contains("记录 4 条")
+                && c5.Basis.Contains("exp 元数据可解析 2 条")
+                && c5.Basis.Contains("已过期 1 条")
+                && c5.Basis.Contains("exp 元数据不可用 2 条")
+                && c5.Basis.Contains("有效性未联网验证"));
+            Check("C5 不把过期/无法解析说成令牌无效",
+                c5.Basis.IndexOf("令牌无效", StringComparison.Ordinal) < 0
+                && c5.Basis.IndexOf("无效", StringComparison.Ordinal) < 0);
+            Check("C5 依据不含 token/payload/账号/路径/异常",
+                C5BasisSafe(c5, fixtures));
+
+            var noRecords = MachineTokenProbe.ProbeC5(
+                Path.Combine(fixtures, "c1c4-valid"));
+            Check("C5 无 RememberedMachineID -> Absent/Verified",
+                noRecords.Result == CheckResult.Absent
+                && noRecords.Evi == Evidence.Verified
+                && noRecords.Basis == "未发现 RememberedMachineID 记录");
+
+            var missing = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c1-missing"));
+            Check("C5 config.vdf 缺失 -> Absent/Verified（与不可读分开）",
+                missing.Result == CheckResult.Absent
+                && missing.Evi == Evidence.Verified
+                && missing.Basis == "config.vdf 不存在");
+
+            var malformed = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c1-invalid"));
+            Check("C5 config.vdf 损坏 -> Unknown/Unknown",
+                malformed.Result == CheckResult.Unknown
+                && malformed.Evi == Evidence.Unknown
+                && malformed.Basis == "config.vdf 语法损坏");
+
+            var unsupported = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c1-include"));
+            Check("C5 #include 未支持语法 -> Unknown/Unknown",
+                unsupported.Result == CheckResult.Unknown
+                && unsupported.Evi == Evidence.Unknown
+                && unsupported.Basis.Contains("未支持指令"));
+
+            var baseDirective = MachineTokenProbe.ProbeC5(
+                Path.Combine(fixtures, "c1-unsupported"));
+            Check("C5 #base 未支持语法 -> Unknown/Unknown",
+                baseDirective.Result == CheckResult.Unknown
+                && baseDirective.Evi == Evidence.Unknown
+                && baseDirective.Basis.Contains("未支持指令"));
+
+            var tooDeep = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c1-too-deep"));
+            Check("C5 嵌套过深 -> Unknown/Unknown",
+                tooDeep.Result == CheckResult.Unknown
+                && tooDeep.Evi == Evidence.Unknown
+                && tooDeep.Basis.Contains("嵌套深度"));
+
+            var directory = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c1-directory"));
+            Check("C5 config.vdf 同名目录 -> Unknown/不可读",
+                directory.Result == CheckResult.Unknown
+                && directory.Evi == Evidence.Unknown
+                && directory.Basis == "config.vdf 不可读");
+
+            var shape = MachineTokenProbe.ProbeC5(Path.Combine(fixtures, "c5-shape"));
+            Check("C5 RememberedMachineID 非标量 -> Unknown/Unknown",
+                shape.Result == CheckResult.Unknown
+                && shape.Evi == Evidence.Unknown
+                && shape.Basis.Contains("结构无法识别"));
+
+            var missingRoot = MachineTokenProbe.ProbeC5(
+                Path.Combine(fixtures, "c1-missing-root"));
+            Check("C5 根目录缺失 -> Unknown/Unknown",
+                missingRoot.Result == CheckResult.Unknown
+                && missingRoot.Evi == Evidence.Unknown
+                && missingRoot.Basis == "根目录不可用");
+            Check("C5 缺失/损坏/未支持/不可读依据均不含 token/payload/路径/异常",
+                C5BasisSafe(c5, fixtures)
+                && C5BasisSafe(noRecords, fixtures)
+                && C5BasisSafe(missing, fixtures)
+                && C5BasisSafe(malformed, fixtures)
+                && C5BasisSafe(unsupported, fixtures)
+                && C5BasisSafe(baseDirective, fixtures)
+                && C5BasisSafe(tooDeep, fixtures)
+                && C5BasisSafe(directory, fixtures)
+                && C5BasisSafe(shape, fixtures)
+                && C5BasisSafe(missingRoot, fixtures));
+
+            long exp;
+            Check("C5 纯内存假 JWT：exp 可解析",
+                MachineTokenProbe.TryReadExp(FakeJwt(4102444800), out exp)
+                && exp == 4102444800);
+            Check("C5 纯内存假 JWT：过期 exp 仍只作元数据",
+                MachineTokenProbe.TryReadExp(FakeJwt(1), out exp) && exp == 1);
+            Check("C5 纯内存假 JWT：无 exp -> 不可用",
+                !MachineTokenProbe.TryReadExp(FakeJwt(null), out exp));
+            Check("C5 纯内存假 JWT：非 JWT -> 不可用",
+                !MachineTokenProbe.TryReadExp("not-a-jwt", out exp));
+            Check("C5 纯内存假 JWT：exp 非数字 -> 不可用",
+                !MachineTokenProbe.TryReadExp(
+                    FakeJwtPayload(" {\"exp\":\"not-a-number\"}"), out exp));
+            string futureToken = FakeJwt(4102444800);
+            string alteredSignature = futureToken.Substring(
+                0, futureToken.LastIndexOf('.') + 1) + "not-checked";
+            Check("C5 不验证签名，签名段不影响 exp 元数据",
+                MachineTokenProbe.TryReadExp(alteredSignature, out exp)
+                && exp == 4102444800);
+
+            string tooLargeRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxC5-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(tooLargeRoot, "config"));
+                string tooLargeFile = Path.Combine(tooLargeRoot, "config", "config.vdf");
+                using (var stream = new FileStream(
+                    tooLargeFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    stream.SetLength(ConfigFileProbe.MaxBytes + 1);
+                }
+
+                var before = CaptureFixtureTree(tooLargeRoot);
+                var tooLarge = MachineTokenProbe.ProbeC5(tooLargeRoot);
+                var after = CaptureFixtureTree(tooLargeRoot);
+                Check("C5 文件超过 4MB -> Unknown/Unknown",
+                    tooLarge.Result == CheckResult.Unknown
+                    && tooLarge.Evi == Evidence.Unknown
+                    && tooLarge.Basis.Contains("上限"));
+                string diff = CompareFixtureSnapshots(before, after);
+                Check("C5 超限探测前后 temp 快照不变", diff == null, diff);
+            }
+            finally
+            {
+                TryDeleteDirectory(tooLargeRoot);
+            }
+
+            string lockedRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxC5Lock-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(lockedRoot, "config"));
+                string lockedFile = Path.Combine(lockedRoot, "config", "config.vdf");
+                File.WriteAllText(lockedFile, "\"AppState\" { \"fixture\" \"read-only\" }");
+                using (var lockStream = new FileStream(
+                    lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var locked = MachineTokenProbe.ProbeC5(lockedRoot);
+                    Check("C5 不可读文件 -> Unknown/Unknown",
+                        locked.Result == CheckResult.Unknown
+                        && locked.Evi == Evidence.Unknown
+                        && locked.Basis == "config.vdf 不可读");
+                }
+            }
+            finally
+            {
+                TryDeleteDirectory(lockedRoot);
+            }
+        }
+
+        private static string FakeJwt(long? exp)
+        {
+            return exp.HasValue
+                ? FakeJwtPayload(" {\"exp\":" + exp.Value.ToString(
+                    CultureInfo.InvariantCulture) + "}")
+                : FakeJwtPayload(" {\"fixture\":\"c5\"}");
+        }
+
+        private static string FakeJwtPayload(string payload)
+        {
+            return Base64Url("fixture") + "." + Base64Url(payload)
+                + "." + Base64Url("fixture-signature");
+        }
+
+        private static string Base64Url(string value)
+        {
+            return Convert.ToBase64String(Encoding.UTF8.GetBytes(value))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        private static bool C5BasisSafe(CheckItem item, string fixtures)
+        {
+            string basis = item.Basis;
+            return basis.IndexOf("Zml4dHVyZQ", StringComparison.Ordinal) < 0
+                && basis.IndexOf("IHsi", StringComparison.Ordinal) < 0
+                && basis.IndexOf("eyJ", StringComparison.Ordinal) < 0
+                && basis.IndexOf("fixture", StringComparison.Ordinal) < 0
+                && basis.IndexOf("4102444800", StringComparison.Ordinal) < 0
+                && basis.IndexOf(fixtures, StringComparison.OrdinalIgnoreCase) < 0
+                && basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
+                && basis.IndexOf("payload", StringComparison.OrdinalIgnoreCase) < 0
+                && basis.IndexOf("AccountName", StringComparison.Ordinal) < 0;
+        }
+
+        private static void TryDeleteDirectory(string path)
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(path);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            string tempRoot = Path.GetFullPath(Path.GetTempPath());
+            if (!tempRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+                tempRoot += Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase)
+                || !Path.GetFileName(fullPath).StartsWith("SteamToolboxC5", StringComparison.Ordinal))
+                return;
+
+            try
+            {
+                string configDir = Path.Combine(fullPath, "config");
+                string configFile = Path.Combine(configDir, "config.vdf");
+                if (File.Exists(configFile)) File.Delete(configFile);
+                if (Directory.Exists(configDir)) Directory.Delete(configDir, false);
+                if (Directory.Exists(fullPath)) Directory.Delete(fullPath, false);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static void InjectionTraceProbeChecks()
@@ -1760,8 +1986,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 13 真实探测 / 9 占位",
-                catalogReal == 13 && catalog.Count - catalogReal == 9);
+            Check("Catalog 14 真实探测 / 8 占位",
+                catalogReal == 14 && catalog.Count - catalogReal == 8);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -1819,6 +2045,7 @@ namespace SteamToolbox.SelfTest
             CheckItem runnerC2 = FindItem(run.Items, "C2");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
             CheckItem runnerC4 = FindItem(run.Items, "C4");
+            CheckItem runnerC5 = FindItem(run.Items, "C5");
             CheckItem runnerA3 = FindItem(run.Items, "A3");
             CheckItem runnerA1 = FindItem(run.Items, "A1");
             CheckItem runnerA2 = FindItem(run.Items, "A2");
@@ -1836,6 +2063,13 @@ namespace SteamToolbox.SelfTest
                 && runnerS2.Result == CheckResult.Present
                 && runnerS2.Evi == Evidence.Verified
                 && runnerS2.Basis.Contains("字节"));
+            Check("Runner default C5 未执行且为 Pending/需全面诊断",
+                runnerC5 != null
+                && runnerC5.Result == CheckResult.Pending
+                && runnerC5.Evi == Evidence.Unknown
+                && runnerC5.Basis.StartsWith("未执行", StringComparison.Ordinal)
+                && runnerC5.Basis.IndexOf("未实现", StringComparison.Ordinal) < 0
+                && runnerC5.Basis.Contains("需全面诊断"));
             Check("Runner default C2 已接入且为 Absent/Verified",
                 runnerC2 != null
                 && runnerC2.Result == CheckResult.Absent
@@ -1881,12 +2115,12 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 13 项真实定义 / 9 项占位",
-                fullExecuted == 13 && fullPlaceholders == 9);
-            Check("Runner full 11 项有确定结果 / P1/E1 未注入 Unknown",
-                full.Items.Count - fullUnresolved == 11);
-            Check("Runner full 11 项 Unknown（含 P1/E1 未注入）",
-                CountResult(full.Items, CheckResult.Unknown) == 11);
+            Check("Runner full 14 项真实定义 / 8 项占位",
+                fullExecuted == 14 && fullPlaceholders == 8);
+            Check("Runner full 12 项有确定结果 / P1/E1 未注入 Unknown",
+                full.Items.Count - fullUnresolved == 12);
+            Check("Runner full 10 项 Unknown（含 P1/E1 未注入）",
+                CountResult(full.Items, CheckResult.Unknown) == 10);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));
@@ -1908,6 +2142,7 @@ namespace SteamToolbox.SelfTest
                 && fullE1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             CheckItem fullC2 = FindItem(full.Items, "C2");
             CheckItem fullC3 = FindItem(full.Items, "C3");
+            CheckItem fullC5 = FindItem(full.Items, "C5");
             CheckItem fullA3 = FindItem(full.Items, "A3");
             CheckItem fullA1 = FindItem(full.Items, "A1");
             CheckItem fullA2 = FindItem(full.Items, "A2");
@@ -1954,6 +2189,21 @@ namespace SteamToolbox.SelfTest
             Check("Runner full C6 依据为明确缺失而非未实现",
                 fullC6.Basis.Contains("0 个")
                 && fullC6.Basis.IndexOf("未实现", StringComparison.Ordinal) < 0);
+            Check("Runner full C5 已真实探测且缺失为 Absent/Verified",
+                fullC5 != null
+                && fullC5.Result == CheckResult.Absent
+                && fullC5.Evi == Evidence.Verified
+                && fullC5.Basis == "未发现 RememberedMachineID 记录"
+                && fullC5.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
+            var c5FullRun = DiagnosticsRunner.Run(
+                Path.Combine(FixtureRoot(), "c5-valid"), true);
+            CheckItem c5FullItem = FindItem(c5FullRun.Items, "C5");
+            Check("Runner full C5 记录为 Present/Inferred 且依据脱敏",
+                c5FullItem != null
+                && c5FullItem.Result == CheckResult.Present
+                && c5FullItem.Evi == Evidence.Inferred
+                && c5FullItem.Basis.Contains("记录 4 条")
+                && c5FullItem.Basis.Contains("有效性未联网验证"));
             Check("Runner full 无期望 -> L3 而非 L1",
                 VerdictEvaluator.Evaluate(full.Items).Level == VerdictLevel.L3);
 
@@ -2013,8 +2263,8 @@ namespace SteamToolbox.SelfTest
         private static bool FullOnlyState(
             List<CheckItem> items, CheckResult expected, string basisPart)
         {
-            // C6 已接入真实探测，仅由 Runner 的 full-only 分支单独校验。
-            string[] ids = { "K4", "E3", "C5" };
+            // C5/C6 已接入真实探测，仅由 Runner 的 full-only 分支单独校验。
+            string[] ids = { "K4", "E3" };
             foreach (string id in ids)
             {
                 CheckItem item = FindItem(items, id);

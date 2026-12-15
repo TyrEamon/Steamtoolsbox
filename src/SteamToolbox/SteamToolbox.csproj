@@ -24,6 +24,9 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Core" />
+    <Reference Include="System.Web.Extensions">
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <ItemGroup>

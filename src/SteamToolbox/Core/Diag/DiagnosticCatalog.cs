@@ -15,6 +15,7 @@ namespace SteamToolbox.Core.Diag
         C2,
         C3,
         C4,
+        C5,
         C6,
         E1,
         S1,
@@ -86,7 +87,7 @@ namespace SteamToolbox.Core.Diag
                 new DiagnosticDefinition("C2", "注入痕迹（2868840|2868841 等 ID 命中）", GConfig, true, false, DiagnosticProbeKind.C2),
                 new DiagnosticDefinition("C3", @"config\st-plug-in 条目数", GConfig, false, false, DiagnosticProbeKind.C3),
                 new DiagnosticDefinition("C4", "loginusers.vdf 账号记录数", GConfig, true, false, DiagnosticProbeKind.C4),
-                new DiagnosticDefinition("C5", "设备令牌记录（RememberedMachineID）", GConfig, false, true, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("C5", "设备令牌记录（RememberedMachineID）", GConfig, false, true, DiagnosticProbeKind.C5),
                 new DiagnosticDefinition("C6", "userdata 下 accountId 目录数", GConfig, false, true, DiagnosticProbeKind.C6),
 
                 // D5 账号态
