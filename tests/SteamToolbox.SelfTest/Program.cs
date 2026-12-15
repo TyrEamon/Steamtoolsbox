@@ -64,6 +64,7 @@ namespace SteamToolbox.SelfTest
             StorageSpaceProbeChecks();
             BackupStagingProbeChecks();
             BackupStoreChecks.Run();
+            RestoreChecks.Run(Check);
             BackupPageChecks.Run(Check);
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
