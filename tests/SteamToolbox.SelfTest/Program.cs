@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
 using SteamToolbox.Data;
@@ -9,7 +10,8 @@ namespace SteamToolbox.SelfTest
 {
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
-    /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录。
+    /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录；
+    /// K1/K2/K3 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -24,9 +26,45 @@ namespace SteamToolbox.SelfTest
             RedactionRules();
             OpLogTailRedactionChecks();
             MockSampleShape();
+
+            string fixtureRoot = FixtureRoot();
+            SortedDictionary<string, FixtureEntry> before = null;
+            string beforeError = null;
+            try
+            {
+                before = CaptureFixtureTree(fixtureRoot);
+            }
+            catch (Exception ex)
+            {
+                beforeError = "快照读取失败：" + ex.GetType().Name;
+            }
+
             KernelFileProbeChecks();
             K2ProbeChecks();
             K3ProbeChecks();
+
+            SortedDictionary<string, FixtureEntry> after = null;
+            string afterError = null;
+            try
+            {
+                after = CaptureFixtureTree(fixtureRoot);
+            }
+            catch (Exception ex)
+            {
+                afterError = "快照读取失败：" + ex.GetType().Name;
+            }
+
+            if (beforeError != null || afterError != null)
+            {
+                Check("K1/K2/K3 探测前后 fixture 树不变", false, beforeError ?? afterError);
+            }
+            else
+            {
+                string diff = CompareFixtureSnapshots(before, after);
+                Check("K1/K2/K3 探测前后 fixture 树不变", diff == null, diff);
+            }
+
+            FixtureSnapshotComparatorChecks();
             SettingsDefaults();
 
             Console.WriteLine();
@@ -223,7 +261,7 @@ namespace SteamToolbox.SelfTest
 
         private static void KernelFileProbeChecks()
         {
-            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+            string fixtures = FixtureRoot();
 
             var present = KernelFileProbe.ProbeK1(Path.Combine(fixtures, "k1-present"));
             Check("K1 项元数据对齐 STATES", present.Id == "K1" && present.Key
@@ -251,7 +289,7 @@ namespace SteamToolbox.SelfTest
 
         private static void K2ProbeChecks()
         {
-            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+            string fixtures = FixtureRoot();
 
             var absent = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-absent"));
             Check("K2 恒 Applicable", absent.App == Applicability.Applicable);
@@ -323,7 +361,7 @@ namespace SteamToolbox.SelfTest
 
         private static void K3ProbeChecks()
         {
-            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+            string fixtures = FixtureRoot();
 
             var bothAbsent = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-both-absent"));
             Check("K3 恒 Applicable", bothAbsent.Item.App == Applicability.Applicable);
@@ -396,6 +434,165 @@ namespace SteamToolbox.SelfTest
                 && presentWithUnknown.Item.Basis.Contains("目录"));
         }
 
+        private static string FixtureRoot()
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+        }
+
+        private static SortedDictionary<string, FixtureEntry> CaptureFixtureTree(string root)
+        {
+            var entries = new SortedDictionary<string, FixtureEntry>(StringComparer.Ordinal);
+            AddFixtureEntry(entries, root, ".");
+            foreach (string path in Directory.GetFileSystemEntries(root, "*", SearchOption.AllDirectories))
+            {
+                string relative = path.Substring(root.Length)
+                    .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                AddFixtureEntry(entries, path, relative);
+            }
+            return entries;
+        }
+
+        private static void AddFixtureEntry(
+            SortedDictionary<string, FixtureEntry> entries, string path, string relative)
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            bool isDirectory = (attributes & FileAttributes.Directory) != 0;
+            FileSystemInfo info;
+            if (isDirectory)
+            {
+                info = new DirectoryInfo(path);
+            }
+            else
+            {
+                info = new FileInfo(path);
+            }
+
+            entries[relative] = new FixtureEntry
+            {
+                IsDirectory = isDirectory,
+                Size = isDirectory ? 0 : ((FileInfo)info).Length,
+                LastWriteUtcTicks = info.LastWriteTimeUtc.Ticks,
+                Sha256 = isDirectory ? string.Empty : ComputeSha256(path)
+            };
+        }
+
+        private static string ComputeSha256(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream stream = File.OpenRead(path))
+            {
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", string.Empty);
+            }
+        }
+
+        private static string CompareFixtureSnapshots(
+            SortedDictionary<string, FixtureEntry> before,
+            SortedDictionary<string, FixtureEntry> after)
+        {
+            foreach (var pair in before)
+            {
+                FixtureEntry current;
+                if (!after.TryGetValue(pair.Key, out current))
+                {
+                    return "删除：" + pair.Key;
+                }
+
+                FixtureEntry baseline = pair.Value;
+                if (baseline.IsDirectory != current.IsDirectory)
+                {
+                    return "类型变化：" + pair.Key;
+                }
+                if (!baseline.IsDirectory && baseline.Size != current.Size)
+                {
+                    return "大小变化：" + pair.Key;
+                }
+                if (baseline.LastWriteUtcTicks != current.LastWriteUtcTicks)
+                {
+                    return "mtime 变化：" + pair.Key;
+                }
+                if (!baseline.IsDirectory
+                    && !string.Equals(baseline.Sha256, current.Sha256, StringComparison.Ordinal))
+                {
+                    return "内容变化：" + pair.Key;
+                }
+            }
+
+            foreach (var key in after.Keys)
+            {
+                if (!before.ContainsKey(key)) return "新增：" + key;
+            }
+            return null;
+        }
+
+        private static SortedDictionary<string, FixtureEntry> CloneSnapshot(
+            SortedDictionary<string, FixtureEntry> source)
+        {
+            var copy = new SortedDictionary<string, FixtureEntry>(StringComparer.Ordinal);
+            foreach (var pair in source)
+            {
+                copy[pair.Key] = new FixtureEntry
+                {
+                    IsDirectory = pair.Value.IsDirectory,
+                    Size = pair.Value.Size,
+                    LastWriteUtcTicks = pair.Value.LastWriteUtcTicks,
+                    Sha256 = pair.Value.Sha256
+                };
+            }
+            return copy;
+        }
+
+        private static FixtureEntry Entry(bool isDirectory, long size, long ticks, string sha256)
+        {
+            return new FixtureEntry
+            {
+                IsDirectory = isDirectory,
+                Size = size,
+                LastWriteUtcTicks = ticks,
+                Sha256 = sha256
+            };
+        }
+
+        private static void FixtureSnapshotComparatorChecks()
+        {
+            var baseline = new SortedDictionary<string, FixtureEntry>(StringComparer.Ordinal);
+            baseline["."] = Entry(true, 0, 100, string.Empty);
+            baseline["a.txt"] = Entry(false, 3, 200, "AAA");
+            baseline["sub"] = Entry(true, 0, 300, string.Empty);
+
+            Check("fixture 比较器：无变化",
+                CompareFixtureSnapshots(baseline, CloneSnapshot(baseline)) == null);
+
+            var added = CloneSnapshot(baseline);
+            added["new.txt"] = Entry(false, 1, 400, "NEW");
+            Check("fixture 比较器：发现新增",
+                CompareFixtureSnapshots(baseline, added) == "新增：new.txt");
+
+            var deleted = CloneSnapshot(baseline);
+            deleted.Remove("a.txt");
+            Check("fixture 比较器：发现删除",
+                CompareFixtureSnapshots(baseline, deleted) == "删除：a.txt");
+
+            var resized = CloneSnapshot(baseline);
+            resized["a.txt"].Size++;
+            Check("fixture 比较器：发现大小变化",
+                CompareFixtureSnapshots(baseline, resized) == "大小变化：a.txt");
+
+            var touched = CloneSnapshot(baseline);
+            touched["a.txt"].LastWriteUtcTicks++;
+            Check("fixture 比较器：发现 mtime 变化",
+                CompareFixtureSnapshots(baseline, touched) == "mtime 变化：a.txt");
+
+            var changed = CloneSnapshot(baseline);
+            changed["a.txt"].Sha256 = "BBB";
+            Check("fixture 比较器：发现内容变化",
+                CompareFixtureSnapshots(baseline, changed) == "内容变化：a.txt");
+
+            var typeChanged = CloneSnapshot(baseline);
+            typeChanged["sub"] = Entry(false, 0, 300, string.Empty);
+            Check("fixture 比较器：发现类型变化",
+                CompareFixtureSnapshots(baseline, typeChanged) == "类型变化：sub");
+        }
+
         private static void SettingsDefaults()
         {
             var d = AppSettings.DefaultDataRoot();
@@ -403,6 +600,14 @@ namespace SteamToolbox.SelfTest
             Check("数据根为绝对路径", Path.IsPathRooted(d));
             Check("默认不落在 C 盘用户目录（E 盘存在时）",
                 !Directory.Exists(@"E:\") || d.StartsWith(@"E:\", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private sealed class FixtureEntry
+        {
+            public bool IsDirectory;
+            public long Size;
+            public long LastWriteUtcTicks;
+            public string Sha256;
         }
 
         private static CheckItem It(string id, bool key, CheckResult result, CheckResult? expected, Evidence evi)
@@ -426,9 +631,15 @@ namespace SteamToolbox.SelfTest
 
         private static void Check(string name, bool ok)
         {
+            Check(name, ok, null);
+        }
+
+        private static void Check(string name, bool ok, string detail)
+        {
             _total++;
             if (!ok) _failures++;
-            Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name);
+            Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name
+                + (!ok && !string.IsNullOrEmpty(detail) ? "：" + detail : string.Empty));
         }
     }
 }
