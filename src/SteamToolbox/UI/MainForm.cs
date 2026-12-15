@@ -175,6 +175,7 @@ namespace SteamToolbox.UI
             string root = _settings.SteamRoot;
             _view.DiagnosticRoot = root;
             _view.Items = new List<CheckItem>();
+            _view.S2FreeBytes = null;
             foreach (var definition in DiagnosticCatalog.Items)
             {
                 var pending = new CheckItem(definition.Id, definition.Name, definition.Group, definition.Key);
@@ -198,6 +199,7 @@ namespace SteamToolbox.UI
                 });
                 if (IsDisposed || generation != _diagnosticGeneration) return;
                 _view.Items = run.Items;
+                _view.S2FreeBytes = run.S2FreeBytes;
                 _view.Verdict = VerdictEvaluator.Evaluate(run.Items);
                 _view.LatestDiagnosticLog = logPath;
                 _view.DiagnosticLogError = logError;

@@ -109,7 +109,7 @@ namespace SteamToolbox.UI.Pages
                     var row = new ListViewItem(new string[]
                     {
                         it.Key ? "★ " + it.Id + "  " + it.Name : "   " + it.Id + "  " + it.Name,
-                        it.App == Applicability.NotApplicable ? "—" : CheckItem.ResultText(it.Result),
+                        _v.ResultText(it),
                         it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—",
                         CheckItem.ConformanceText(it.ConformanceKind),
                         CheckItem.EvidenceText(it.Evi)
