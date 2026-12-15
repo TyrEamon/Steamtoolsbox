@@ -37,7 +37,7 @@ namespace SteamToolbox.UI.Pages
                 "① 预检（源备份哈希校验、目标可写、空间 ≥ 需求量 × 2）→ ② 快照 → ③ 写暂存 → ④ 原子替换 → ⑤ 校验哈希 → ⑥ 提交事务。",
                 "原子替换使用 File.Replace(source: 暂存文件, destination: 目标文件, backupFileName: 原文件备份)。",
                 "失败路径：可回滚 → 自动回滚并标记 rolled_back；回滚失败 → SAFE_HALT 停止一切写入并要求人工介入。",
-                "恢复过程中再次崩溃：重启后据事务状态文件判定，未提交的一律先回滚。"
+                "恢复过程中再次崩溃：重启后提供从 orig 回滚或丢弃事务并保留现场两个选择，默认不自动执行。"
             }));
 
             stack.Controls.Add(Card("报告与备份的区别", new[]

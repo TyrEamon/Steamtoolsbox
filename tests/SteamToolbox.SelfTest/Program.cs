@@ -61,6 +61,7 @@ namespace SteamToolbox.SelfTest
             LandingDirectoryProbeChecks();
             StorageSpaceProbeChecks();
             BackupStagingProbeChecks();
+            BackupStoreChecks.Run();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
             DiagnosticLogChecks();
@@ -79,13 +80,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/Runner 执行前后 fixture 树不变",
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/BackupStore/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
