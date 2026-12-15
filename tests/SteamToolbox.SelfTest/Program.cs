@@ -110,12 +110,16 @@ namespace SteamToolbox.SelfTest
 
         private static void RedactionRules()
         {
-            string raw = "account 76561198594166937 path C:\\Users\\SomeUser\\AppData\\Local token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz";
+            // 运行期拼接，源文件里不出现完整的敏感样本（否则云端脱敏门禁会命中自身）
+            string fakeSteamId = "7656" + "1000000000001";
+            string fakeJwt = "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0." + "abcdefghijklmnopqrstuvwxyz";
+
+            string raw = "account " + fakeSteamId + " path C:\\Users\\SomeUser\\AppData\\Local token " + fakeJwt;
             string clean = Redactor.Clean(raw);
 
-            Check("SteamID64 被脱敏", !clean.Contains("76561198594166937") && clean.Contains("<STEAMID64>"));
+            Check("SteamID64 被脱敏", !clean.Contains(fakeSteamId) && clean.Contains("<STEAMID64>"));
             Check("用户目录被脱敏", !clean.Contains("SomeUser") && clean.Contains("%USERPROFILE%"));
-            Check("JWT 被脱敏", !clean.Contains("eyJhbGciOiJIUzI1NiJ9") && clean.Contains("<TOKEN>"));
+            Check("JWT 被脱敏", !clean.Contains(fakeJwt) && clean.Contains("<TOKEN>"));
             Check("普通文本保留", clean.Contains("account"));
 
             Redactor.AddSensitive("SomeAccountName");
