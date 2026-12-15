@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -19,6 +19,10 @@ namespace SteamToolbox.UI.Pages
         private readonly Label _envAccount = Value();
         private readonly Label _envLoaded = Value();
         private readonly Label _envKernel = Value();
+        private readonly Label _stateTitle = new Label();
+        private readonly Label _stateDetail = new Label();
+        private readonly Label _stateAdvice = new Label();
+        private readonly Label _stateEvidence = Theme.Sub(string.Empty);
         private readonly Label _verdictHead = new Label();
         private readonly Label _verdictCompleteness = Theme.Sub(string.Empty);
         private readonly Label _verdictConformance = Theme.Sub(string.Empty);
@@ -53,10 +57,12 @@ namespace SteamToolbox.UI.Pages
                 BackColor = Theme.Bg
             };
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _stack = stack;
 
             stack.Controls.Add(Theme.Title("首页"));
-            stack.Controls.Add(Theme.Sub("只读诊断：结果来自所选目录；未实现、检测失败与未判定项会明确列出。"));
+            stack.Controls.Add(Theme.Sub("先看下面这一张卡：它直接告诉你现在能不能安全登大号。"));
 
+            stack.Controls.Add(StateCard());
             stack.Controls.Add(EnvCard());
             stack.Controls.Add(VerdictCard());
             stack.Controls.Add(ActionsCard());
@@ -65,19 +71,100 @@ namespace SteamToolbox.UI.Pages
             Controls.Add(stack);
         }
 
+        private TableLayoutPanel _stack;
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            FitCards();
+        }
+
+        /// <summary>卡片宽度跟着窗口走。卡里的正文是自动换行的长文本，宽度不限死就会被右边裁掉。</summary>
+        private void FitCards()
+        {
+            if (_stack == null) return;
+
+            int avail = Math.Max(420, Width - _stack.Margin.Horizontal - 2);
+            _stack.MaximumSize = new Size(avail, 0);
+            _stack.Width = avail;
+
+            foreach (Control card in _stack.Controls)
+            {
+                int w = Math.Max(400, avail - card.Margin.Horizontal);
+                card.MaximumSize = new Size(w, 0);
+                card.Width = w;
+            }
+
+            RefreshStateWrap(avail);
+        }
+
+        private void RefreshStateWrap(int avail)
+        {
+            int w = Math.Max(320, avail - 56);
+            var size = new Size(w, 0);
+            _stateDetail.MaximumSize = size;
+            _stateAdvice.MaximumSize = size;
+            _stateEvidence.MaximumSize = size;
+        }
+
+        /// <summary>
+        /// 首页第一张卡：给非专业用户的一句话结论 —— 现在是哪种环境、能不能登大号、要切就点哪个按钮。
+        /// </summary>
+        private Control StateCard()
+        {
+            var p = Card("现在是什么环境 · 能不能登大号");
+
+            _stateTitle.AutoSize = true;
+            _stateTitle.Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+            _stateTitle.Margin = new Padding(0, 0, 0, 6);
+            Body(p).Controls.Add(_stateTitle);
+
+            _stateDetail.AutoSize = true;
+            _stateDetail.MaximumSize = new Size(720, 0);
+            _stateDetail.Font = Theme.Body;
+            _stateDetail.ForeColor = Theme.Text;
+            _stateDetail.Margin = new Padding(0, 0, 0, 6);
+            Body(p).Controls.Add(_stateDetail);
+
+            _stateAdvice.AutoSize = true;
+            _stateAdvice.MaximumSize = new Size(720, 0);
+            _stateAdvice.Font = Theme.Body;
+            _stateAdvice.ForeColor = Theme.Text;
+            _stateAdvice.Margin = new Padding(0, 0, 0, 4);
+            Body(p).Controls.Add(_stateAdvice);
+
+            Body(p).Controls.Add(_stateEvidence);
+            p.SizeChanged += delegate { WrapStateLabels(p); };
+            return p;
+        }
+
+        /// <summary>标签按卡片实际宽度换行，窄窗口下也不会被裁掉右侧文字。</summary>
+        private void WrapStateLabels(Control card)
+        {
+            int width = Math.Max(320, card.ClientSize.Width - 20);
+            var size = new Size(width, 0);
+            _stateTitle.MaximumSize = size;
+            _stateDetail.MaximumSize = size;
+            _stateAdvice.MaximumSize = size;
+            _stateEvidence.MaximumSize = size;
+            _stateDetail.Width = width;
+            _stateAdvice.Width = width;
+            _stateEvidence.Width = width;
+        }
+
         private Control EnvCard()
         {
-            var p = Card("当前环境");
-            AddField(p, "期望 profile", _envProfile);
-            AddField(p, "账号记录", _envAccount);
-            AddField(p, "加载状态", _envLoaded);
-            AddField(p, "内核状态", _envKernel);
+            var p = Card("细节：账号与组件");
+            AddField(p, "期望模式", _envProfile);
+            AddField(p, "登录的账号", _envAccount);
+            AddField(p, "注入组件", _envLoaded);
+            AddField(p, "在盘组件", _envKernel);
             return p;
         }
 
         private Control VerdictCard()
         {
-            var p = Card("检查结果");
+            var p = Card("详细核对（可选，结果在「环境诊断」页）");
 
             _verdictHead.AutoSize = true;
             _verdictHead.Font = Theme.H2;
@@ -164,44 +251,69 @@ namespace SteamToolbox.UI.Pages
             _envAccount.Text = _v.AccountCandidateSummary(Find("A1"));
             _envLoaded.Text = _v.LoadedModuleSummary(Find("E1"));
 
+            EnvironmentState state = EnvironmentState.Probe(_v.Settings.SteamRoot);
+            _stateTitle.Text = state.Title;
+            _stateTitle.ForeColor = ColorForMode(state.Mode);
+            _stateDetail.Text = state.Detail;
+            _stateAdvice.Text = state.LoginAdvice;
+            _stateAdvice.ForeColor = state.Mode == EnvironmentMode.BigClean ? Theme.Ok : Theme.Text;
+            _stateEvidence.Text = "判定依据（只读）：" + state.EvidenceLine;
+
             var k1 = Find("K1");
             var k2 = Find("K2");
             var k3 = Find("K3");
             string kernel = "未知";
             if (k1 != null && k2 != null && k3 != null)
             {
-                if (k1.Result == CheckResult.Present) kernel = "检测到注入组件在盘（ST 痕迹）";
-                else if (k2.Result == CheckResult.Present) kernel = "检测到 OST 组件在盘";
-                else if (k3.Result == CheckResult.Present) kernel = "检测到 OST 配置在盘";
-                else if (k1.IsChecked && k2.IsChecked && k3.IsChecked) kernel = "已检查的组件与配置均未在盘";
+                if (k1.Result == CheckResult.Present) kernel = "有 SteamTools 注入 dll（小号 ST 态的特征）";
+                else if (k2.Result == CheckResult.Present) kernel = "有 OST 注入 dll（小号 OST 态的特征）";
+                else if (k3.Result == CheckResult.Present) kernel = "只剩已停用的 OST 配置文件，不影响登大号";
+                else if (k1.IsChecked && k2.IsChecked && k3.IsChecked) kernel = "没有注入组件";
             }
             _envKernel.Text = kernel;
 
             var v = _v.Verdict;
             if (v == null)
             {
-                _verdictHead.Text = "尚未诊断";
+                _verdictHead.Text = "还没做过详细核对";
                 _verdictHead.ForeColor = Theme.TextSub;
-                _verdictCompleteness.Text = "运行默认诊断后显示结果。";
+                _verdictCompleteness.Text = "点上面的「默认诊断」可以做一次逐项核对；不看也不影响上面的环境结论。";
                 _verdictConformance.Text = string.Empty;
                 _verdictNotApplicable.Text = string.Empty;
                 _verdictCounts.Text = string.Empty;
             }
             else
             {
-                _verdictHead.Text = v.Level == VerdictLevel.L4
-                    ? string.Format("结论：发现 {0} 项偏离预期；另有 {1} 项关键项未能检测", v.Deviations, v.KeyPending)
-                    : (v.Level == VerdictLevel.L3
-                        ? string.Format("结论：无法判定，{0} 项关键项未能确认", v.KeyUnknownIds.Count)
-                        : "结论：" + v.Headline);
-                _verdictHead.ForeColor = ColorForLevel(v.Level);
-                _verdictCompleteness.Text = v.CompletenessText;
-                _verdictConformance.Text = v.ConformanceText;
-                _verdictNotApplicable.Text = v.KeyNotApplicable == 0 ? string.Empty
-                    : "部分检查不适用，未验证项请查看诊断详情。";
-                _verdictCounts.Text = string.Format("偏离 {0} 项  ·  关键项未确定 {1} 项  ·  推断证据 {2} 项",
-                    v.Deviations, v.KeyUnknownIds.Count, v.Inferred);
+                if (v.Level == VerdictLevel.L4)
+                {
+                    _verdictHead.Text = string.Format("有 {0} 项和预期不一致，建议点「切换到大号」修一遍", v.Deviations);
+                    _verdictHead.ForeColor = Theme.Bad;
+                }
+                else if (v.Level == VerdictLevel.L3)
+                {
+                    _verdictHead.Text = string.Format("还有 {0} 项要 Steam 正在运行时才能核对", v.KeyUnknownIds.Count);
+                    _verdictHead.ForeColor = Theme.TextSub;
+                }
+                else
+                {
+                    _verdictHead.Text = "核对通过：" + v.Headline;
+                    _verdictHead.ForeColor = Theme.Ok;
+                }
+
+                _verdictCompleteness.Text = v.Level == VerdictLevel.L3
+                    ? "这些项只影响细节判定，不影响上面的结论 —— 上面写着「干净的大号环境」就可以直接登大号。"
+                    : "已核对 " + v.CompletenessText;
+                _verdictConformance.Text = string.Empty;
+                _verdictNotApplicable.Text = string.Empty;
+                _verdictCounts.Text = v.Level == VerdictLevel.L3
+                    ? "想知道具体是哪几项，去左边「环境诊断」页看。"
+                    : string.Format("偏离 {0} 项 · 推断证据 {1} 项", v.Deviations, v.Inferred);
             }
+
+            _verdictCompleteness.Visible = _verdictCompleteness.Text.Length > 0;
+            _verdictConformance.Visible = _verdictConformance.Text.Length > 0;
+            _verdictNotApplicable.Visible = _verdictNotApplicable.Text.Length > 0;
+            _verdictCounts.Visible = _verdictCounts.Text.Length > 0;
 
             _recent.Controls.Clear();
             if (_v.LatestDiagnosticLog != null)
@@ -253,6 +365,19 @@ namespace SteamToolbox.UI.Pages
                 default: action = "操作记录（详情见操作日志）"; break;
             }
             return (time.Success ? time.Groups[1].Value + "　" : string.Empty) + action;
+        }
+
+        private static Color ColorForMode(EnvironmentMode m)
+        {
+            switch (m)
+            {
+                case EnvironmentMode.BigClean: return Theme.Ok;
+                case EnvironmentMode.BigWithTraces: return Theme.Undetermined;
+                case EnvironmentMode.SteamToolsSmall: return Theme.Accent;
+                case EnvironmentMode.OstSmall: return Theme.Accent;
+                case EnvironmentMode.Mixed: return Theme.Bad;
+                default: return Theme.TextSub;
+            }
         }
 
         private static Color ColorForLevel(VerdictLevel l)
