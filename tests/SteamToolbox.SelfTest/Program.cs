@@ -12,8 +12,8 @@ namespace SteamToolbox.SelfTest
 {
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
-    /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录；
-    /// K1/K2/K3/C1/C3/C4/C6/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / 卷空间），不触碰真实 Steam 目录；
+    /// K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -46,6 +46,7 @@ namespace SteamToolbox.SelfTest
             K3ProbeChecks();
             ConfigFileProbeChecks();
             DirectoryCountProbeChecks();
+            StorageSpaceProbeChecks();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
             DiagnosticLogChecks();
@@ -64,13 +65,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3/C1/C3/C4/C6/Runner 执行前后 fixture 树不变",
+                Check("K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3/C1/C3/C4/C6/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("K1/K2/K3/C1/C3/C4/C6/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -794,6 +795,75 @@ namespace SteamToolbox.SelfTest
                 && !c6RootFile.Count.HasValue);
         }
 
+        private static void StorageSpaceProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            string validRoot = Path.Combine(fixtures, "c1c4-valid");
+
+            var valid = StorageSpaceProbe.ProbeS2(validRoot);
+            Check("S2 虚构 fixture 得到已核实数值",
+                valid.Item.Result == CheckResult.Present
+                && valid.Item.Evi == Evidence.Verified
+                && valid.FreeBytes.HasValue
+                && valid.FreeBytes.Value >= 0);
+            Check("S2 依据只写字节数且不含绝对路径",
+                valid.Item.Basis.Contains("字节")
+                && valid.Item.Basis.IndexOf(validRoot, StringComparison.OrdinalIgnoreCase) < 0);
+
+            var nullRoot = StorageSpaceProbe.ProbeS2(null);
+            var emptyRoot = StorageSpaceProbe.ProbeS2(string.Empty);
+            var whiteRoot = StorageSpaceProbe.ProbeS2("   ");
+            var relativeRoot = StorageSpaceProbe.ProbeS2("relative-path");
+            var driveRelativeRoot = StorageSpaceProbe.ProbeS2("C:relative-path");
+            var rootedRelativeRoot = StorageSpaceProbe.ProbeS2(@"\relative-path");
+            var malformedRoot = StorageSpaceProbe.ProbeS2("C:\\bad\0path");
+            var uncRoot = StorageSpaceProbe.ProbeS2(@"\\server\share");
+
+            Check("S2 null/空/相对/盘符相对/畸形/UNC 根均 Unknown/null",
+                IsUnknownWithoutValue(nullRoot)
+                && IsUnknownWithoutValue(emptyRoot)
+                && IsUnknownWithoutValue(whiteRoot)
+                && IsUnknownWithoutValue(relativeRoot)
+                && IsUnknownWithoutValue(driveRelativeRoot)
+                && IsUnknownWithoutValue(rootedRelativeRoot)
+                && IsUnknownWithoutValue(malformedRoot)
+                && IsUnknownWithoutValue(uncRoot));
+            Check("S2 无效根不把失败当 0",
+                !nullRoot.FreeBytes.HasValue
+                && !emptyRoot.FreeBytes.HasValue
+                && !relativeRoot.FreeBytes.HasValue
+                && !driveRelativeRoot.FreeBytes.HasValue
+                && !rootedRelativeRoot.FreeBytes.HasValue
+                && !malformedRoot.FreeBytes.HasValue
+                && !uncRoot.FreeBytes.HasValue);
+            Check("S2 失败依据只写通用原因且不含绝对路径",
+                HasGenericS2Failure(nullRoot)
+                && HasGenericS2Failure(emptyRoot)
+                && HasGenericS2Failure(whiteRoot)
+                && HasGenericS2Failure(relativeRoot)
+                && HasGenericS2Failure(driveRelativeRoot)
+                && HasGenericS2Failure(rootedRelativeRoot)
+                && HasGenericS2Failure(malformedRoot)
+                && HasGenericS2Failure(uncRoot)
+                && nullRoot.Item.Basis.IndexOf(fixtures, StringComparison.OrdinalIgnoreCase) < 0
+                && nullRoot.Item.Basis.IndexOf(validRoot, StringComparison.OrdinalIgnoreCase) < 0);
+        }
+
+        private static bool IsUnknownWithoutValue(StorageSpaceResult result)
+        {
+            return result.Item.Result == CheckResult.Unknown
+                && result.Item.Evi == Evidence.Unknown
+                && !result.FreeBytes.HasValue;
+        }
+
+        private static bool HasGenericS2Failure(StorageSpaceResult result)
+        {
+            return result.Item.Basis.StartsWith(
+                       "无法读取目标盘可用空间：", StringComparison.Ordinal)
+                && result.Item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && result.Item.Basis.IndexOf("\\", StringComparison.Ordinal) < 0;
+        }
+
         private static void VdfParserLimitChecks()
         {
             int limit = ConfigFileProbe.MaxBytes;
@@ -833,8 +903,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 7 真实探测 / 15 占位",
-                catalogReal == 7 && catalog.Count - catalogReal == 15);
+            Check("Catalog 8 真实探测 / 14 占位",
+                catalogReal == 8 && catalog.Count - catalogReal == 14);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -846,9 +916,9 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 6 项实际执行 / 16 项占位",
-                defaultExecuted == 6 && defaultPlaceholders == 16
-                && run.Items.Count - defaultUnresolved == 6);
+            Check("Runner default 7 项实际执行 / 15 项占位",
+                defaultExecuted == 7 && defaultPlaceholders == 15
+                && run.Items.Count - defaultUnresolved == 7);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -871,18 +941,25 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 12 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 12);
+            Check("Runner default 其余 11 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 11);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
             CheckItem runnerC4 = FindItem(run.Items, "C4");
-            Check("Runner default C1/C3/C4 已接入真实探测",
+            CheckItem runnerS2 = FindItem(run.Items, "S2");
+            Check("Runner default C1/C3/C4/S2 已接入真实探测",
                 runnerC1 != null && runnerC3 != null && runnerC4 != null
+                && runnerS2 != null
                 && runnerC1.Result == CheckResult.Present
                 && runnerC1.Evi == Evidence.Verified
                 && runnerC3.Result == CheckResult.Present
                 && runnerC3.Evi == Evidence.Verified
                 && runnerC4.Result == CheckResult.Present
-                && runnerC4.Evi == Evidence.Verified);
+                && runnerC4.Evi == Evidence.Verified
+                && runnerS2.Result == CheckResult.Present
+                && runnerS2.Evi == Evidence.Verified
+                && runnerS2.Basis.Contains("字节"));
+            Check("Runner default S2 强类型数值为已知非负值",
+                run.S2FreeBytes.HasValue && run.S2FreeBytes.Value >= 0);
             Check("Runner default C3 强类型计数为 0", run.C3Count == 0);
             CheckItem runnerC6 = FindItem(run.Items, "C6");
             Check("Runner default C6 未执行且不再写未实现",
@@ -901,11 +978,11 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 7 项实际执行 / 15 项占位",
-                fullExecuted == 7 && fullPlaceholders == 15
-                && full.Items.Count - fullUnresolved == 7);
-            Check("Runner full 15 项占位 Unknown",
-                CountResult(full.Items, CheckResult.Unknown) == 15);
+            Check("Runner full 8 项实际执行 / 14 项占位",
+                fullExecuted == 8 && fullPlaceholders == 14
+                && full.Items.Count - fullUnresolved == 8);
+            Check("Runner full 14 项占位 Unknown",
+                CountResult(full.Items, CheckResult.Unknown) == 14);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));
@@ -914,12 +991,18 @@ namespace SteamToolbox.SelfTest
                 full.K3PairState == K3PairState.BothAbsent);
             CheckItem fullC3 = FindItem(full.Items, "C3");
             CheckItem fullC6 = FindItem(full.Items, "C6");
-            Check("Runner full C3/C6 已实际计数",
-                fullC3 != null && fullC6 != null
+            CheckItem fullS2 = FindItem(full.Items, "S2");
+            Check("Runner full C3/C6/S2 已实际探测",
+                fullC3 != null && fullC6 != null && fullS2 != null
                 && fullC3.Result == CheckResult.Present
                 && fullC3.Evi == Evidence.Verified
                 && fullC6.Result == CheckResult.Absent
-                && fullC6.Evi == Evidence.Verified);
+                && fullC6.Evi == Evidence.Verified
+                && fullS2.Result == CheckResult.Present
+                && fullS2.Evi == Evidence.Verified
+                && fullS2.Basis.Contains("字节"));
+            Check("Runner full S2 强类型数值为已知非负值",
+                full.S2FreeBytes.HasValue && full.S2FreeBytes.Value >= 0);
             Check("Runner full C3/C6 强类型计数均为 0",
                 full.C3Count == 0 && full.C6Count == 0);
             Check("Runner full C6 依据为明确缺失而非未实现",

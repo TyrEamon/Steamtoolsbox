@@ -13,7 +13,8 @@ namespace SteamToolbox.Core.Diag
         C1,
         C3,
         C4,
-        C6
+        C6,
+        S2
     }
 
     /// <summary>单个诊断项的静态元数据，不携带任何运行时状态。</summary>
@@ -90,7 +91,7 @@ namespace SteamToolbox.Core.Diag
 
                 // D6 落盘安全
                 new DiagnosticDefinition("S1", "落点目录存在性与可写性", GStorage, false, false, DiagnosticProbeKind.None),
-                new DiagnosticDefinition("S2", "目标盘剩余空间", GStorage, false, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("S2", "目标盘剩余空间", GStorage, false, false, DiagnosticProbeKind.S2),
                 new DiagnosticDefinition("S3", "备份暂存区条目数与占用", GStorage, false, false, DiagnosticProbeKind.None)
             });
 

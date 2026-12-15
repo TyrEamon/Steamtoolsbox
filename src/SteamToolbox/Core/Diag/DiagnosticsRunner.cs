@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace SteamToolbox.Core.Diag
 {
-    /// <summary>一次诊断运行的 22 项结果，并保留 K3 配对态与 C3/C6 强类型计数。</summary>
+    /// <summary>一次诊断运行的 22 项结果，并保留 K3 配对态、C3/C6 计数与 S2 空间数值。</summary>
     public sealed class DiagnosticsRun : List<CheckItem>
     {
         public readonly bool Full;
@@ -14,12 +14,16 @@ namespace SteamToolbox.Core.Diag
         /// <summary>C6 的纯数字直接子目录数；null 表示无法确定或默认诊断未执行。</summary>
         public int? C6Count { get; internal set; }
 
+        /// <summary>S2 的目标卷可用字节数；null 表示无法确定，0 是有效数值。</summary>
+        public long? S2FreeBytes { get; internal set; }
+
         public DiagnosticsRun(bool full) : base(22)
         {
             Full = full;
             K3PairState = SteamToolbox.Core.Diag.K3PairState.Unknown;
             C3Count = null;
             C6Count = null;
+            S2FreeBytes = null;
         }
 
         /// <summary>兼容显式访问列表的调用方；返回本次运行自己的列表。</summary>
@@ -31,7 +35,7 @@ namespace SteamToolbox.Core.Diag
 
     /// <summary>
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
-    /// K1/K2/K3/C1/C3/C4 默认执行；C6 仅全面诊断执行。其余项只返回明确的占位。
+    /// K1/K2/K3/C1/C3/C4/S2 默认执行；C6 仅全面诊断执行。其余项只返回明确的占位。
     /// 只探测调用方传入的根目录，不读取进程、不写日志。
     /// </summary>
     public static class DiagnosticsRunner
@@ -76,6 +80,13 @@ namespace SteamToolbox.Core.Diag
                     case DiagnosticProbeKind.C4:
                         probe = ConfigFileProbe.ProbeC4(steamRoot);
                         break;
+                    case DiagnosticProbeKind.S2:
+                    {
+                        StorageSpaceResult s2 = StorageSpaceProbe.ProbeS2(steamRoot);
+                        probe = s2.Item;
+                        run.S2FreeBytes = s2.FreeBytes;
+                        break;
+                    }
                     case DiagnosticProbeKind.C6:
                         if (full)
                         {
