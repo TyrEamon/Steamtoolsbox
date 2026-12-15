@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Security;
 using System.Text;
@@ -6,7 +7,7 @@ using System.Text;
 namespace SteamToolbox.Core.Diag
 {
     /// <summary>
-    /// C1/C4 的只读配置探测。只读取传入根目录下的 config 文件，不解析外部引用。
+    /// C1/C4/A3 的只读配置探测。只读取传入根目录下的 config 文件，不解析外部引用。
     /// </summary>
     public static class ConfigFileProbe
     {
@@ -15,8 +16,11 @@ namespace SteamToolbox.Core.Diag
         public const string C1ItemName = "config.vdf 可解析（VDF 语法）";
         public const string C4ItemId = "C4";
         public const string C4ItemName = "loginusers.vdf 账号记录数";
+        public const string A3ItemId = "A3";
+        public const string A3ItemName = "最近登录时间";
 
         private const string Group = "配置与痕迹";
+        private const string AccountGroup = "账号态";
         private const string ConfigRelative = @"config\config.vdf";
         private const string LoginUsersRelative = @"config\loginusers.vdf";
 
@@ -28,6 +32,89 @@ namespace SteamToolbox.Core.Diag
         public static CheckItem ProbeC4(string steamRoot)
         {
             return Probe(steamRoot, LoginUsersRelative, true, C4ItemId, C4ItemName);
+        }
+
+        /// <summary>
+        /// A3：只从 users 下纯数字账号对象的 Timestamp 标量取最近的有效 Unix 秒。
+        /// MostRecent 不参与判定；不返回账号名、SteamID、原值或路径。
+        /// </summary>
+        public static LastLoginProbeResult ProbeA3(string steamRoot)
+        {
+            var item = new CheckItem(A3ItemId, A3ItemName, AccountGroup, false);
+            item.App = Applicability.Applicable;
+            item.Expected = null;
+            item.Evi = Evidence.Unknown;
+
+            VdfReadResult result = ReadFile(steamRoot, LoginUsersRelative);
+            switch (result.Status)
+            {
+                case VdfReadStatus.Ok:
+                    if (result.UsersShapeInvalid)
+                    {
+                        Unknown(item, "users 结构无法识别");
+                    }
+                    else if (!result.LatestTimestamp.HasValue)
+                    {
+                        Unknown(item, "无有效 Timestamp");
+                    }
+                    else
+                    {
+                        return LatestTimestamp(item, result.LatestTimestamp.Value);
+                    }
+                    break;
+
+                case VdfReadStatus.Missing:
+                    Unknown(item, "loginusers.vdf 不存在");
+                    break;
+
+                case VdfReadStatus.Malformed:
+                    Unknown(item, "loginusers.vdf 语法损坏");
+                    break;
+
+                case VdfReadStatus.Unsupported:
+                    Unknown(item, "未支持指令（#base/#include/条件）");
+                    break;
+
+                case VdfReadStatus.TooLarge:
+                    Unknown(item, "文件超过读取上限");
+                    break;
+
+                case VdfReadStatus.TooDeep:
+                    Unknown(item, "嵌套深度超过上限");
+                    break;
+
+                case VdfReadStatus.RootUnavailable:
+                    Unknown(item, "根目录不可用");
+                    break;
+
+                default:
+                    Unknown(item, "读取失败");
+                    break;
+            }
+
+            return new LastLoginProbeResult(item, null);
+        }
+
+        private static LastLoginProbeResult LatestTimestamp(CheckItem item, long seconds)
+        {
+            DateTimeOffset utc;
+            DateTimeOffset local;
+            try
+            {
+                utc = DateTimeOffset.FromUnixTimeSeconds(seconds);
+                local = utc.ToLocalTime();
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                Unknown(item, "Timestamp 超出可转换范围");
+                return new LastLoginProbeResult(item, null);
+            }
+
+            item.Result = CheckResult.Present;
+            item.Evi = Evidence.Verified;
+            item.Basis = "最近历史登录时间："
+                + local.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+            return new LastLoginProbeResult(item, utc);
         }
 
         private static CheckItem Probe(
@@ -304,6 +391,19 @@ namespace SteamToolbox.Core.Diag
         private static VdfReadResult Fail(VdfReadStatus status, string reason)
         {
             return new VdfReadResult { Status = status, Reason = reason };
+        }
+    }
+
+    /// <summary>A3 的强类型结果；LatestUtc 为空表示无法确定，非空时保持 UTC 偏移。</summary>
+    public sealed class LastLoginProbeResult
+    {
+        public CheckItem Item { get; private set; }
+        public DateTimeOffset? LatestUtc { get; private set; }
+
+        public LastLoginProbeResult(CheckItem item, DateTimeOffset? latestUtc)
+        {
+            Item = item;
+            LatestUtc = latestUtc;
         }
     }
 }

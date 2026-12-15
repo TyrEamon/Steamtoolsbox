@@ -1,0 +1,37 @@
+"users"
+{
+    "1001"
+    {
+        "AccountName" "fixture-old"
+        "Timestamp" "1700000000"
+        "MostRecent" "1"
+    }
+    "1002"
+    {
+        "AccountName" "fixture-new"
+        "Timestamp" "1700000200"
+    }
+    "1003"
+    {
+        "AccountName" "fixture-invalid"
+        "Timestamp" "not-a-time"
+    }
+    "1006"
+    {
+        "Timestamp" "253402300800"
+    }
+    "1005"
+    {
+        "AccountName" "fixture-nested"
+        "Timestamp"
+        {
+            "nested" "1900000000"
+        }
+    }
+    "not-a-number"
+    {
+        "AccountName" "fixture-nonnumeric"
+        "Timestamp" "1800000000"
+    }
+    "1004" "scalar-not-account"
+}

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -72,13 +73,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变",
+                Check("P1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -689,6 +690,139 @@ namespace SteamToolbox.SelfTest
                 c4Directory.Result == CheckResult.Unknown
                 && c4Directory.Evi == Evidence.Unknown
                 && c4Directory.Basis.Contains("目录"));
+
+            string a3Root = Path.Combine(fixtures, "a3-valid");
+            LastLoginProbeResult a3 = ConfigFileProbe.ProbeA3(a3Root);
+            DateTimeOffset a3Expected = DateTimeOffset.FromUnixTimeSeconds(1700000200);
+            Check("A3 纯数字账号对象的最近有效 Timestamp -> Present/Verified",
+                a3.Item.Result == CheckResult.Present
+                && a3.Item.Evi == Evidence.Verified
+                && a3.LatestUtc.HasValue
+                && a3.LatestUtc.Value == a3Expected
+                && a3.LatestUtc.Value.Offset == TimeSpan.Zero);
+            Check("A3 元数据与空期望",
+                a3.Item.Id == "A3" && !a3.Item.Key && a3.Item.Group == "账号态"
+                && !a3.Item.Expected.HasValue
+                && a3.Item.App == Applicability.Applicable);
+            string a3Local = a3Expected.ToLocalTime().ToString(
+                "yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+            Check("A3 依据显示本地时间且保留时区偏移",
+                a3.Item.Basis.Contains("最近历史登录时间")
+                && a3.Item.Basis.Contains(a3Local));
+            Check("A3 不采用 MostRecent 作为当前身份，也不泄露身份",
+                !a3.Item.Basis.Contains("MostRecent")
+                && !a3.Item.Basis.Contains("AccountName")
+                && !a3.Item.Basis.Contains("fixture-")
+                && !a3.Item.Basis.Contains("1001")
+                && !a3.Item.Basis.Contains("1002")
+                && !a3.Item.Basis.Contains("1800000000")
+                && !a3.Item.Basis.Contains("1900000000")
+                && a3.Item.Basis.IndexOf(fixtures, StringComparison.OrdinalIgnoreCase) < 0);
+            Check("A3 忽略非数字账号、越界与嵌套 Timestamp，只取最近合法标量",
+                a3.LatestUtc.HasValue && a3.LatestUtc.Value == a3Expected);
+
+            LastLoginProbeResult a3Invalid = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "a3-invalid"));
+            Check("A3 无有效 Timestamp -> Unknown/Unknown",
+                a3Invalid.Item.Result == CheckResult.Unknown
+                && a3Invalid.Item.Evi == Evidence.Unknown
+                && !a3Invalid.LatestUtc.HasValue
+                && a3Invalid.Item.Basis == "无有效 Timestamp");
+
+            LastLoginProbeResult a3Missing = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "c1-missing"));
+            Check("A3 loginusers.vdf 缺失 -> Unknown/Unknown",
+                a3Missing.Item.Result == CheckResult.Unknown
+                && a3Missing.Item.Evi == Evidence.Unknown
+                && !a3Missing.LatestUtc.HasValue
+                && a3Missing.Item.Basis == "loginusers.vdf 不存在");
+
+            LastLoginProbeResult a3Malformed = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "c4-invalid"));
+            Check("A3 语法损坏 -> Unknown/Unknown",
+                a3Malformed.Item.Result == CheckResult.Unknown
+                && a3Malformed.Item.Evi == Evidence.Unknown
+                && !a3Malformed.LatestUtc.HasValue
+                && a3Malformed.Item.Basis.Contains("语法损坏"));
+
+            LastLoginProbeResult a3Unsupported = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "a3-unsupported"));
+            Check("A3 #base 未支持指令 -> Unknown/Unknown",
+                a3Unsupported.Item.Result == CheckResult.Unknown
+                && a3Unsupported.Item.Evi == Evidence.Unknown
+                && !a3Unsupported.LatestUtc.HasValue
+                && a3Unsupported.Item.Basis.Contains("未支持指令"));
+
+            LastLoginProbeResult a3TooDeep = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "a3-too-deep"));
+            Check("A3 超深嵌套 -> Unknown/Unknown",
+                a3TooDeep.Item.Result == CheckResult.Unknown
+                && a3TooDeep.Item.Evi == Evidence.Unknown
+                && !a3TooDeep.LatestUtc.HasValue
+                && a3TooDeep.Item.Basis.Contains("深度"));
+
+            LastLoginProbeResult a3Directory = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "c4-directory"));
+            Check("A3 同名目录 -> Unknown/Unknown",
+                a3Directory.Item.Result == CheckResult.Unknown
+                && a3Directory.Item.Evi == Evidence.Unknown
+                && !a3Directory.LatestUtc.HasValue
+                && a3Directory.Item.Basis == "读取失败");
+
+            LastLoginProbeResult a3MissingRoot = ConfigFileProbe.ProbeA3(
+                Path.Combine(fixtures, "c1-missing-root"));
+            Check("A3 root 缺失 -> Unknown/Unknown",
+                a3MissingRoot.Item.Result == CheckResult.Unknown
+                && a3MissingRoot.Item.Evi == Evidence.Unknown
+                && !a3MissingRoot.LatestUtc.HasValue
+                && a3MissingRoot.Item.Basis == "根目录不可用");
+
+            string a3Temp = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxA3-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(a3Temp, "config"));
+            string oversizedA3 = Path.Combine(a3Temp, "config", "loginusers.vdf");
+            using (var stream = new FileStream(
+                oversizedA3, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.SetLength(ConfigFileProbe.MaxBytes + 1);
+            }
+
+            var beforeA3 = CaptureFixtureTree(a3Temp);
+            LastLoginProbeResult a3TooLarge = ConfigFileProbe.ProbeA3(a3Temp);
+            var afterA3 = CaptureFixtureTree(a3Temp);
+            Check("A3 文件超过 4MB -> Unknown/Unknown",
+                a3TooLarge.Item.Result == CheckResult.Unknown
+                && a3TooLarge.Item.Evi == Evidence.Unknown
+                && !a3TooLarge.LatestUtc.HasValue
+                && a3TooLarge.Item.Basis.Contains("上限"));
+            string a3TempDiff = CompareFixtureSnapshots(beforeA3, afterA3);
+            Check("A3 超限探测前后 path/size/mtime/SHA 不变",
+                a3TempDiff == null, a3TempDiff);
+
+            Check("A3 依据只含本地时间/通用原因，不含身份/路径/原文",
+                A3BasisSafe(a3.Item, fixtures)
+                && A3BasisSafe(a3Invalid.Item, fixtures)
+                && A3BasisSafe(a3Missing.Item, fixtures)
+                && A3BasisSafe(a3Malformed.Item, fixtures)
+                && A3BasisSafe(a3Unsupported.Item, fixtures)
+                && A3BasisSafe(a3TooDeep.Item, fixtures)
+                && A3BasisSafe(a3Directory.Item, fixtures)
+                && A3BasisSafe(a3MissingRoot.Item, fixtures));
+        }
+
+        private static bool A3BasisSafe(CheckItem item, string fixtures)
+        {
+            return item.Basis.IndexOf("AccountName", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("MostRecent", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("fixture-", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("1001", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("1002", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("1003", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("1005", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("SteamID", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf(fixtures, StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0;
         }
 
         private static void InjectionTraceProbeChecks()
@@ -1279,8 +1413,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 11 真实探测 / 11 占位",
-                catalogReal == 11 && catalog.Count - catalogReal == 11);
+            Check("Catalog 12 真实探测 / 10 占位",
+                catalogReal == 12 && catalog.Count - catalogReal == 10);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -1292,10 +1426,10 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 10 项真实定义 / 12 项占位",
-                defaultExecuted == 10 && defaultPlaceholders == 12);
-            Check("Runner default 9 项有确定结果 / P1 未注入 Unknown",
-                run.Items.Count - defaultUnresolved == 9);
+            Check("Runner default 11 项真实定义 / 11 项占位",
+                defaultExecuted == 11 && defaultPlaceholders == 11);
+            Check("Runner default 10 项有确定结果 / P1 未注入 Unknown",
+                run.Items.Count - defaultUnresolved == 10);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -1318,8 +1452,8 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 9 项 Unknown（含 P1 未注入）",
-                CountResult(run.Items, CheckResult.Unknown) == 9);
+            Check("Runner default 其余 8 项 Unknown（含 P1 未注入）",
+                CountResult(run.Items, CheckResult.Unknown) == 8);
             CheckItem runnerP1 = FindItem(run.Items, "P1");
             Check("Runner default P1 不读取本机进程且 Unknown/Unknown",
                 runnerP1 != null
@@ -1331,6 +1465,9 @@ namespace SteamToolbox.SelfTest
             CheckItem runnerC2 = FindItem(run.Items, "C2");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
             CheckItem runnerC4 = FindItem(run.Items, "C4");
+            CheckItem runnerA3 = FindItem(run.Items, "A3");
+            CheckItem runnerA1 = FindItem(run.Items, "A1");
+            CheckItem runnerA2 = FindItem(run.Items, "A2");
             CheckItem runnerS1 = FindItem(run.Items, "S1");
             CheckItem runnerS2 = FindItem(run.Items, "S2");
             Check("Runner default C1/C3/C4/S2 已接入真实探测",
@@ -1360,6 +1497,19 @@ namespace SteamToolbox.SelfTest
             Check("Runner default S2 强类型数值为已知非负值",
                 run.S2FreeBytes.HasValue && run.S2FreeBytes.Value >= 0);
             Check("Runner default C3 强类型计数为 0", run.C3Count == 0);
+            DateTimeOffset expectedDefaultA3 = DateTimeOffset.FromUnixTimeSeconds(100);
+            Check("Runner default A3 已接入且为历史时间 Present/Verified",
+                runnerA3 != null
+                && runnerA3.Result == CheckResult.Present
+                && runnerA3.Evi == Evidence.Verified
+                && run.A3LatestUtc.HasValue
+                && run.A3LatestUtc.Value == expectedDefaultA3
+                && runnerA3.Basis.Contains("最近历史登录时间"));
+            Check("Runner default A1/A2 仍为 Unknown，不采用 MostRecent 身份",
+                runnerA1 != null && runnerA1.Result == CheckResult.Unknown
+                && runnerA1.Evi == Evidence.Unknown
+                && runnerA2 != null && runnerA2.Result == CheckResult.Unknown
+                && runnerA2.Evi == Evidence.Unknown);
             CheckItem runnerC6 = FindItem(run.Items, "C6");
             Check("Runner default C6 未执行且不再写未实现",
                 runnerC6 != null
@@ -1377,12 +1527,12 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 11 项真实定义 / 11 项占位",
-                fullExecuted == 11 && fullPlaceholders == 11);
-            Check("Runner full 10 项有确定结果 / P1 未注入 Unknown",
-                full.Items.Count - fullUnresolved == 10);
-            Check("Runner full 12 项 Unknown（含 P1 未注入）",
-                CountResult(full.Items, CheckResult.Unknown) == 12);
+            Check("Runner full 12 项真实定义 / 10 项占位",
+                fullExecuted == 12 && fullPlaceholders == 10);
+            Check("Runner full 11 项有确定结果 / P1 未注入 Unknown",
+                full.Items.Count - fullUnresolved == 11);
+            Check("Runner full 11 项 Unknown（含 P1 未注入）",
+                CountResult(full.Items, CheckResult.Unknown) == 11);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));
@@ -1397,6 +1547,9 @@ namespace SteamToolbox.SelfTest
                 && fullP1.Basis == "未注入进程事实来源");
             CheckItem fullC2 = FindItem(full.Items, "C2");
             CheckItem fullC3 = FindItem(full.Items, "C3");
+            CheckItem fullA3 = FindItem(full.Items, "A3");
+            CheckItem fullA1 = FindItem(full.Items, "A1");
+            CheckItem fullA2 = FindItem(full.Items, "A2");
             CheckItem fullC6 = FindItem(full.Items, "C6");
             CheckItem fullS1 = FindItem(full.Items, "S1");
             CheckItem fullS2 = FindItem(full.Items, "S2");
@@ -1425,6 +1578,18 @@ namespace SteamToolbox.SelfTest
                 full.S2FreeBytes.HasValue && full.S2FreeBytes.Value >= 0);
             Check("Runner full C3/C6 强类型计数均为 0",
                 full.C3Count == 0 && full.C6Count == 0);
+            Check("Runner full A3 已接入且为历史时间 Present/Verified",
+                fullA3 != null
+                && fullA3.Result == CheckResult.Present
+                && fullA3.Evi == Evidence.Verified
+                && full.A3LatestUtc.HasValue
+                && full.A3LatestUtc.Value == expectedDefaultA3
+                && fullA3.Basis.Contains("最近历史登录时间"));
+            Check("Runner full A1/A2 仍为 Unknown，不采用 MostRecent 身份",
+                fullA1 != null && fullA1.Result == CheckResult.Unknown
+                && fullA1.Evi == Evidence.Unknown
+                && fullA2 != null && fullA2.Result == CheckResult.Unknown
+                && fullA2.Evi == Evidence.Unknown);
             Check("Runner full C6 依据为明确缺失而非未实现",
                 fullC6.Basis.Contains("0 个")
                 && fullC6.Basis.IndexOf("未实现", StringComparison.Ordinal) < 0);

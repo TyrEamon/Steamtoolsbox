@@ -1,0 +1,23 @@
+"users"
+{
+    "1001"
+    {
+        "Timestamp" "not-a-time"
+    }
+    "1002"
+    {
+        "Timestamp" "-1"
+    }
+    "1003"
+    {
+        "Timestamp" "999999999999999999999999"
+    }
+    "1004"
+    {
+        "AccountName" "fixture-no-timestamp"
+    }
+    "not-a-number"
+    {
+        "Timestamp" "1700000000"
+    }
+}

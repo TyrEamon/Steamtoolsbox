@@ -144,6 +144,7 @@ namespace SteamToolbox.SelfTest
             string readSteam = Path.Combine(testRoot, "read-deny");
             CopyFixtureFiles(readSteam);
             string configPath = Path.Combine(readSteam, "config", "config.vdf");
+            string loginPath = Path.Combine(readSteam, "config", "loginusers.vdf");
 
             SortedDictionary<string, Program.FixtureEntry> before =
                 Program.CaptureFixtureTree(readSteam);
@@ -154,6 +155,10 @@ namespace SteamToolbox.SelfTest
             Program.Check("ReadData 测试基线 C2 为 Absent",
                 c2Baseline.Result == CheckResult.Absent
                 && c2Baseline.Evi == Evidence.Verified);
+            LastLoginProbeResult a3Baseline = ConfigFileProbe.ProbeA3(readSteam);
+            Program.Check("ReadData 测试基线 A3 为 Present",
+                a3Baseline.Item.Result == CheckResult.Present
+                && a3Baseline.Item.Evi == Evidence.Verified);
             var denyRead = new FileSystemAccessRule(
                 user, FileSystemRights.ReadData, AccessControlType.Deny);
             try
@@ -209,6 +214,49 @@ namespace SteamToolbox.SelfTest
                     c2.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
                     && c2.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
                     && c2.Basis.IndexOf(configPath, StringComparison.OrdinalIgnoreCase) < 0);
+
+                var denyLoginRead = new FileSystemAccessRule(
+                    user, FileSystemRights.ReadData, AccessControlType.Deny);
+                try
+                {
+                    FileSecurity deniedLogin = File.GetAccessControl(loginPath);
+                    deniedLogin.AddAccessRule(denyLoginRead);
+                    File.SetAccessControl(loginPath, deniedLogin);
+
+                    LastLoginProbeResult a3;
+                    try
+                    {
+                        a3 = ConfigFileProbe.ProbeA3(readSteam);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        Program.Check("A3 拒绝读取时不得抛异常", false);
+                        return;
+                    }
+                    catch (IOException)
+                    {
+                        Program.Check("A3 拒绝读取时不得抛异常", false);
+                        return;
+                    }
+
+                    Program.Check("ReadData 拒绝后 A3 为 Unknown",
+                        a3.Item.Result == CheckResult.Unknown
+                        && a3.Item.Evi == Evidence.Unknown
+                        && !a3.LatestUtc.HasValue);
+                    Program.Check("A3 未泄露身份、异常类型或绝对路径",
+                        a3.Item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                        && a3.Item.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
+                        && a3.Item.Basis.IndexOf(loginPath, StringComparison.OrdinalIgnoreCase) < 0
+                        && a3.Item.Basis.IndexOf("fixture-", StringComparison.Ordinal) < 0
+                        && a3.Item.Basis.IndexOf("1001", StringComparison.Ordinal) < 0
+                        && a3.Item.Basis.IndexOf("1002", StringComparison.Ordinal) < 0);
+                }
+                finally
+                {
+                    FileSecurity restoredLogin = File.GetAccessControl(loginPath);
+                    restoredLogin.RemoveAccessRuleSpecific(denyLoginRead);
+                    File.SetAccessControl(loginPath, restoredLogin);
+                }
             }
             finally
             {

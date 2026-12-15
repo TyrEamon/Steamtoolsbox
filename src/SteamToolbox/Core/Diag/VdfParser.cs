@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -22,6 +23,7 @@ namespace SteamToolbox.Core.Diag
         public int UserCount;
         public bool UsersFound;
         public bool UsersShapeInvalid;
+        public long? LatestTimestamp;
         public string Reason;
     }
 
@@ -235,6 +237,7 @@ namespace SteamToolbox.Core.Diag
         {
             Root,
             Users,
+            Account,
             Normal
         }
 
@@ -244,6 +247,7 @@ namespace SteamToolbox.Core.Diag
         private int _userCount;
         private bool _usersFound;
         private bool _usersShapeInvalid;
+        private long? _latestTimestamp;
 
         private VdfParser(TextReader reader, int maxChars)
         {
@@ -261,7 +265,8 @@ namespace SteamToolbox.Core.Diag
                     Status = VdfReadStatus.Ok,
                     UserCount = parser._userCount,
                     UsersFound = parser._usersFound,
-                    UsersShapeInvalid = parser._usersShapeInvalid
+                    UsersShapeInvalid = parser._usersShapeInvalid,
+                    LatestTimestamp = parser._latestTimestamp
                 };
             }
             catch (VdfParseException ex)
@@ -319,6 +324,10 @@ namespace SteamToolbox.Core.Diag
                 {
                     ParseUsersEntry(depth, key);
                 }
+                else if (context == Context.Account)
+                {
+                    ParseAccountEntry(depth, key);
+                }
                 else
                 {
                     ParseValue(depth);
@@ -350,12 +359,38 @@ namespace SteamToolbox.Core.Diag
             if (value.Kind == VdfTokenKind.Word) return;
             if (value.Kind == VdfTokenKind.OpenBrace)
             {
-                if (IsNumericKey(key)) _userCount++;
+                bool numericAccount = IsNumericKey(key);
+                if (numericAccount) _userCount++;
+                CheckDepth(depth);
+                ParseEntries(
+                    depth + 1, numericAccount ? Context.Account : Context.Normal, true);
+                return;
+            }
+            throw Malformed("users 条目期望对象或值");
+        }
+
+        private void ParseAccountEntry(int depth, string key)
+        {
+            VdfToken value = Take();
+            if (key == "Timestamp" && value.Kind == VdfTokenKind.Word)
+            {
+                long timestamp;
+                if (TryParseUnixTimestamp(value.Text, out timestamp)
+                    && (!_latestTimestamp.HasValue || timestamp > _latestTimestamp.Value))
+                {
+                    _latestTimestamp = timestamp;
+                }
+                return;
+            }
+
+            if (value.Kind == VdfTokenKind.Word) return;
+            if (value.Kind == VdfTokenKind.OpenBrace)
+            {
                 CheckDepth(depth);
                 ParseEntries(depth + 1, Context.Normal, true);
                 return;
             }
-            throw Malformed("users 条目期望对象或值");
+            throw Malformed("账号条目期望值或对象");
         }
 
         private void ParseValue(int depth)
@@ -404,6 +439,30 @@ namespace SteamToolbox.Core.Diag
                 if (c < '0' || c > '9') return false;
             }
             return true;
+        }
+
+        private static bool TryParseUnixTimestamp(string text, out long timestamp)
+        {
+            timestamp = 0;
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (char c in text)
+            {
+                if (c < '0' || c > '9') return false;
+            }
+            if (!long.TryParse(
+                text, NumberStyles.None, CultureInfo.InvariantCulture, out timestamp))
+            {
+                return false;
+            }
+            try
+            {
+                DateTimeOffset.FromUnixTimeSeconds(timestamp).ToLocalTime();
+                return true;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return false;
+            }
         }
 
         private static VdfParseException Malformed(string reason)
