@@ -1,0 +1,242 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using SteamToolbox.Core;
+
+namespace SteamToolbox.UI.Pages
+{
+    public sealed class HomePage : PageBase
+    {
+        private readonly SessionView _v;
+        private readonly Action _openDiagnostics;
+        private readonly Action _runDefault;
+        private readonly Action _runFull;
+
+        private readonly Label _envProfile = Value();
+        private readonly Label _envSteam = Value();
+        private readonly Label _envData = Value();
+        private readonly Label _envKernel = Value();
+        private readonly Label _verdictHead = new Label();
+        private readonly Label _verdictCompleteness = Theme.Sub(string.Empty);
+        private readonly Label _verdictCounts = Theme.Sub(string.Empty);
+        private readonly FlowLayoutPanel _recent = new FlowLayoutPanel();
+
+        public HomePage(SessionView view, Action openDiagnostics, Action runDefault, Action runFull)
+        {
+            _v = view;
+            _openDiagnostics = openDiagnostics;
+            _runDefault = runDefault;
+            _runFull = runFull;
+
+            var stack = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                ColumnCount = 1,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.Bg
+            };
+            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+            stack.Controls.Add(Theme.Title("首页"));
+            stack.Controls.Add(Theme.Sub("只读预览：W1 的检查结果由虚构样本驱动，未读取真实 Steam 目录。"));
+
+            stack.Controls.Add(EnvCard());
+            stack.Controls.Add(VerdictCard());
+            stack.Controls.Add(ActionsCard());
+            stack.Controls.Add(RecentCard());
+
+            Controls.Add(stack);
+        }
+
+        private Control EnvCard()
+        {
+            var p = Card("当前环境");
+            AddField(p, "期望 profile", _envProfile);
+            AddField(p, "Steam 目录", _envSteam);
+            AddField(p, "数据 / 备份根", _envData);
+            AddField(p, "内核状态", _envKernel);
+            return p;
+        }
+
+        private Control VerdictCard()
+        {
+            var p = Card("检查结果");
+
+            _verdictHead.AutoSize = true;
+            _verdictHead.Font = Theme.H2;
+            _verdictHead.Margin = new Padding(0, 0, 0, 6);
+            p.Controls.Add(_verdictHead);
+            p.Controls.Add(_verdictCompleteness);
+            p.Controls.Add(_verdictCounts);
+
+            var more = new FlatButton { Text = "查看诊断详情", Width = 132, Margin = new Padding(0, 6, 0, 0) };
+            more.Click += delegate { if (_openDiagnostics != null) _openDiagnostics(); };
+            p.Controls.Add(more);
+            return p;
+        }
+
+        private Control ActionsCard()
+        {
+            var p = Card("常用操作");
+            var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+
+            var d1 = new FlatButton { Text = "默认诊断", Width = 104 };
+            d1.Click += delegate { if (_runDefault != null) _runDefault(); };
+
+            var d2 = new FlatButton { Text = "全面诊断", Width = 104 };
+            d2.Click += delegate { if (_runFull != null) _runFull(); };
+
+            var d3 = new FlatButton { Text = "打开日志目录", Width = 120 };
+            d3.Click += delegate { OpenInExplorer(_v.Log.DirectoryPath); };
+
+            flow.Controls.Add(d1);
+            flow.Controls.Add(d2);
+            flow.Controls.Add(d3);
+            p.Controls.Add(flow);
+            return p;
+        }
+
+        private Control RecentCard()
+        {
+            var p = Card("最近记录");
+            _recent.Dock = DockStyle.Top;
+            _recent.AutoSize = true;
+            _recent.FlowDirection = FlowDirection.TopDown;
+            _recent.WrapContents = false;
+            p.Controls.Add(_recent);
+            return p;
+        }
+
+        public override void RefreshView()
+        {
+            var s = _v.Settings;
+            _envProfile.Text = _v.ProfileName ?? "（未设置）";
+            _envSteam.Text = s.SteamRoot;
+            _envData.Text = s.DataRoot + "  ·  备份 " + s.ResolvedBackupRoot;
+
+            var k1 = Find("K1");
+            var k3 = Find("K3");
+            string kernel = "未知";
+            if (k1 != null && k3 != null)
+            {
+                if (k1.Result == CheckResult.Present) kernel = "检测到注入组件在盘（ST 痕迹）";
+                else if (k3.Result == CheckResult.Present) kernel = "检测到 OST 组件在盘";
+                else if (k1.IsChecked && k3.IsChecked) kernel = "未检测到内核痕迹";
+            }
+            _envKernel.Text = kernel;
+
+            var v = _v.Verdict;
+            if (v == null)
+            {
+                _verdictHead.Text = "尚未诊断";
+                _verdictHead.ForeColor = Theme.TextSub;
+                _verdictCompleteness.Text = "运行默认诊断后显示结果。";
+                _verdictCounts.Text = string.Empty;
+            }
+            else
+            {
+                _verdictHead.Text = "结论：" + v.Headline;
+                _verdictHead.ForeColor = ColorForLevel(v.Level);
+                _verdictCompleteness.Text = v.CompletenessText;
+                _verdictCounts.Text = string.Format("偏离 {0} 项  ·  未确定 {1} 项  ·  推断证据 {2} 项",
+                    v.Deviations, v.UnknownIds.Count, v.Inferred);
+            }
+
+            _recent.Controls.Clear();
+            var tail = _v.Log.Tail(5);
+            if (tail.Length == 0)
+            {
+                _recent.Controls.Add(Theme.Sub("（暂无记录）"));
+            }
+            else
+            {
+                for (int i = tail.Length - 1; i >= 0; i--)
+                {
+                    var lbl = new Label
+                    {
+                        Text = tail[i],
+                        Font = Theme.Mono,
+                        ForeColor = Theme.TextSub,
+                        AutoSize = true,
+                        Margin = new Padding(0, 0, 0, 2)
+                    };
+                    _recent.Controls.Add(lbl);
+                }
+            }
+        }
+
+        private CheckItem Find(string id)
+        {
+            if (_v.Items == null) return null;
+            foreach (var i in _v.Items) if (i.Id == id) return i;
+            return null;
+        }
+
+        private static Color ColorForLevel(VerdictLevel l)
+        {
+            switch (l)
+            {
+                case VerdictLevel.L1: return Theme.Ok;
+                case VerdictLevel.L2: return Theme.Ok;
+                case VerdictLevel.L3: return Theme.Undetermined;
+                default: return Theme.Bad;
+            }
+        }
+
+        private static Panel Card(string title)
+        {
+            var p = new Panel
+            {
+                BackColor = Theme.Card,
+                Padding = new Padding(16, 14, 16, 14),
+                Margin = new Padding(0, 0, 0, 12),
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            var h = new Label { Text = title, Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 0, 0, 8) };
+            p.Controls.Add(h);
+            // Dock.Top 需要反序堆叠，用填充容器接管后续控件
+            var body = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Padding = new Padding(0, 6, 0, 0)
+            };
+            p.Controls.Add(body);   // 顺序：标题在上，body 在下（Dock.Top 按 Controls 索引自上而下）
+            p.Tag = body;
+            return p;
+        }
+
+        private static void AddField(Panel card, string name, Label value)
+        {
+            var body = card.Tag as FlowLayoutPanel;
+            if (body == null) return;
+
+            var row = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = new Padding(0, 0, 0, 4), Dock = DockStyle.Fill };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120f));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            row.Controls.Add(new Label { Text = name, Font = Theme.Body, ForeColor = Theme.TextSub, AutoSize = true, Margin = new Padding(0) }, 0, 0);
+            row.Controls.Add(value, 1, 0);
+            body.Controls.Add(row);
+        }
+
+        private static Label Value()
+        {
+            return new Label { Text = "—", Font = Theme.Body, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0) };
+        }
+
+        private static void OpenInExplorer(string path)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(path)) System.Diagnostics.Process.Start("explorer.exe", "\"" + path + "\"");
+            }
+            catch (Exception) { }
+        }
+    }
+}

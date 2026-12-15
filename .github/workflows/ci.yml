@@ -1,0 +1,167 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '构建说明（可选）'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  PROJECT: src/SteamToolbox/SteamToolbox.csproj
+  SELFTEST: tests/SteamToolbox.SelfTest/SteamToolbox.SelfTest.csproj
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup .NET SDK（仅用于驱动 MSBuild 与还原参考程序集）
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: 生成版本信息
+        id: version
+        shell: pwsh
+        run: |
+          $ref = $env:GITHUB_REF
+          if ($ref -like 'refs/tags/v*') {
+            $ver = $ref -replace '^refs/tags/v', ''
+          } else {
+            $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          }
+          # 严格三段数字，避免预发布后缀影响 AssemblyVersion
+          if ($ver -notmatch '^\d+\.\d+\.\d+') { throw "无法从标签推导版本号: $ver" }
+          $num = ($ver -split '-' | Select-Object -First 1)
+          "semver=$ver"    | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "numeric=$num"   | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha=$($env:GITHUB_SHA.Substring(0,8))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "版本: $ver ($num) 提交: $($env:GITHUB_SHA)"
+
+      - name: Restore
+        shell: pwsh
+        run: dotnet restore $env:PROJECT
+
+      - name: Build（Release / net48，单程序集 EXE）
+        shell: pwsh
+        run: |
+          dotnet build $env:PROJECT -c Release --no-restore `
+            -p:Version=${{ steps.version.outputs.semver }} `
+            -p:FileVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:AssemblyVersion=${{ steps.version.outputs.numeric }}.0 `
+            -p:ContinuousIntegrationBuild=true `
+            -bl:build.binlog
+        continue-on-error: false
+
+      - name: Build + 运行自检（通用测试）
+        shell: pwsh
+        run: |
+          dotnet build $env:SELFTEST -c Release -p:Version=${{ steps.version.outputs.semver }} -bl:selftest.binlog
+          $exe = Join-Path "tests\SteamToolbox.SelfTest\bin\Release\net48" "SteamToolbox.SelfTest.exe"
+          if (-not (Test-Path $exe)) { throw "自检程序未生成: $exe" }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "自检失败，退出码 $LASTEXITCODE" }
+
+      - name: 脱敏门禁（云端通用规则，不读仓库外文件）
+        shell: pwsh
+        run: |
+          $patterns = @(
+            @{ Name='SteamID64';      Regex='\b7656\d{13}\b' },
+            @{ Name='JWT';            Regex='eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}' },
+            @{ Name='Windows 用户目录'; Regex='[A-Za-z]:\\Users\\[A-Za-z0-9._-]+' },
+            @{ Name='设备令牌键';      Regex='"(\w{8})1"\s+"eyJ' }
+          )
+          $exts = @('.md','.cs','.csproj','.yml','.yaml','.json','.ps1','.txt','.sln')
+          $files = Get-ChildItem -Path . -Recurse -File |
+                   Where-Object { $exts -contains $_.Extension -and $_.FullName -notmatch '\\(bin|obj|dist|\.git)\\' }
+          $hits = @()
+          foreach ($f in $files) {
+            $text = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue
+            if (-not $text) { continue }
+            foreach ($p in $patterns) {
+              if ($text -match $p.Regex) { $hits += ("{0}: {1}" -f $p.Name, $f.FullName) }
+            }
+          }
+          if ($hits.Count -gt 0) {
+            $hits | ForEach-Object { Write-Host "::error::脱敏命中 $_" }
+            throw "脱敏门禁未通过，共 $($hits.Count) 处"
+          }
+          Write-Host "脱敏门禁通过，扫描 $($files.Count) 个文件。"
+
+      - name: 整理发布目录
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.semver }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = "src\SteamToolbox\bin\Release\net48\SteamToolbox.exe"
+          if (-not (Test-Path $exe)) { throw "未生成 EXE: $exe" }
+          Copy-Item $exe dist\SteamToolbox.exe -Force
+
+          # 单 EXE 目标：不得出现运行时 DLL 依赖
+          $dlls = Get-ChildItem "src\SteamToolbox\bin\Release\net48" -Filter *.dll -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -notlike '*.resources.dll' }
+          if ($dlls) { throw ("单 EXE 目标被破坏，存在运行时 DLL: " + ($dlls.Name -join ', ')) }
+
+          $hash = (Get-FileHash dist\SteamToolbox.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  SteamToolbox.exe" | Out-File -FilePath dist\SHA256SUMS.txt -Encoding utf8
+
+          @(
+            "version=$ver",
+            "commit=$($env:GITHUB_SHA)",
+            "ref=$($env:GITHUB_REF)",
+            "runner=$($env:RUNNER_OS)-$($env:RUNNER_ARCH)",
+            "framework=net48",
+            "target=single-exe",
+            "size=$((Get-Item dist\SteamToolbox.exe).Length)",
+            "sha256=$hash",
+            "built_at=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+          ) | Out-File -FilePath dist\BUILD-INFO.txt -Encoding utf8
+
+          Get-Content dist\SHA256SUMS.txt
+          Get-Content dist\BUILD-INFO.txt
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: SteamToolbox-${{ steps.version.outputs.semver }}-${{ steps.version.outputs.sha }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: 上传失败诊断日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_number }}
+          path: |
+            build.binlog
+            selftest.binlog
+          if-no-files-found: ignore
+
+      - name: 发布 Release（仅标签触发）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            自动构建产物（GitHub Actions / windows-2025 / Release / net48）。
+
+            - `SteamToolbox.exe` 单文件免安装
+            - `SHA256SUMS.txt` 校验值
+            - `BUILD-INFO.txt` 版本与提交信息

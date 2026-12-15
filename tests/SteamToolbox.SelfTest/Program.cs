@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using SteamToolbox.Core;
+using SteamToolbox.Data;
+
+namespace SteamToolbox.SelfTest
+{
+    /// <summary>
+    /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
+    /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录。
+    /// </summary>
+    internal static class Program
+    {
+        private static int _failures;
+        private static int _total;
+
+        private static int Main()
+        {
+            VerdictLevels();
+            CompletenessVsConformance();
+            NotApplicableNotPending();
+            RedactionRules();
+            MockSampleShape();
+            SettingsDefaults();
+
+            Console.WriteLine();
+            Console.WriteLine(string.Format("{0} 项断言，{1} 失败", _total, _failures));
+            return _failures == 0 ? 0 : 1;
+        }
+
+        private static void VerdictLevels()
+        {
+            // L1：全部直接观测且符合
+            var l1 = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("P1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified),
+                It("K1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified)
+            });
+            Check("L1 全 Verified 且符合", l1.Level == VerdictLevel.L1);
+            Check("L1 无偏离", l1.Deviations == 0);
+
+            // L2：完整但含推断证据
+            var l2 = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("P1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified),
+                It("C5", true, CheckResult.Present, CheckResult.Present, Evidence.Inferred)
+            });
+            Check("L2 含推断证据", l2.Level == VerdictLevel.L2);
+
+            // L3：有未确定项（Pending/Unknown），且无偏离
+            var l3 = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("P1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified),
+                It("C2", true, CheckResult.Pending, CheckResult.Present, Evidence.Unknown)
+            });
+            Check("L3 未确定项导致无法判定", l3.Level == VerdictLevel.L3);
+            Check("L3 文案不得出现通过/一致", NoVerdictWord(l3.Headline));
+
+            var unknown = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("S3", true, CheckResult.Unknown, CheckResult.Present, Evidence.Unknown)
+            });
+            Check("Unknown 与 Pending 同等视为未确定", unknown.Level == VerdictLevel.L3);
+        }
+
+        private static void CompletenessVsConformance()
+        {
+            // 关键：9 项全 Verified（完整性满分）但 1 项偏离 → 必须 L4
+            var items = new List<CheckItem>();
+            for (int i = 0; i < 8; i++) items.Add(It("K" + i, true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified));
+            items.Add(It("K1", true, CheckResult.Present, CheckResult.Absent, Evidence.Verified));
+
+            var v = VerdictEvaluator.Evaluate(items);
+            Check("完整性满分 + 偏离 = L4", v.Level == VerdictLevel.L4);
+            Check("L4 记录偏离项", v.DeviationIds.Contains("K1"));
+            Check("L4 完整性仍显示已核对", v.KeyChecked == 9 && v.KeyPending == 0);
+            Check("L4 文案不得出现通过/一致", NoVerdictWord(v.Headline));
+
+            // 偏离 + 未确定并存：仍为 L4，且提示覆盖不完整
+            items.Add(It("C2", true, CheckResult.Pending, CheckResult.Present, Evidence.Unknown));
+            var both = VerdictEvaluator.Evaluate(items);
+            Check("偏离优先于未确定（L4 > L3）", both.Level == VerdictLevel.L4);
+            Check("L4 并存时提示覆盖不完整", both.Detail.Contains("未确定"));
+
+            // 空集合不抛
+            var empty = VerdictEvaluator.Evaluate(null);
+            Check("空集合安全", empty.Level == VerdictLevel.L1 && empty.KeyTotal == 0);
+        }
+
+        private static void NotApplicableNotPending()
+        {
+            var na = It("E1", true, CheckResult.Present, CheckResult.Present, Evidence.Unknown);
+            na.App = Applicability.NotApplicable;
+
+            var v = VerdictEvaluator.Evaluate(new List<CheckItem>
+            {
+                It("P1", true, CheckResult.Absent, CheckResult.Absent, Evidence.Verified),
+                na
+            });
+            Check("不适用不进入未确定计数", v.KeyPending == 0);
+            Check("不适用计入已核对分母", v.KeyNotApplicable == 1);
+            Check("不适用仍可得 L1", v.Level == VerdictLevel.L1);
+            Check("不适用项符合性为未判定", na.ConformanceKind == Conformance.Undetermined);
+
+            // 无期望 profile 时不判偏离
+            var noExpected = It("K2", true, CheckResult.Present, null, Evidence.Verified);
+            Check("缺少期望时不得判为偏离", noExpected.ConformanceKind == Conformance.Undetermined);
+        }
+
+        private static void RedactionRules()
+        {
+            string raw = "account 76561198594166937 path C:\\Users\\SomeUser\\AppData\\Local token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz";
+            string clean = Redactor.Clean(raw);
+
+            Check("SteamID64 被脱敏", !clean.Contains("76561198594166937") && clean.Contains("<STEAMID64>"));
+            Check("用户目录被脱敏", !clean.Contains("SomeUser") && clean.Contains("%USERPROFILE%"));
+            Check("JWT 被脱敏", !clean.Contains("eyJhbGciOiJIUzI1NiJ9") && clean.Contains("<TOKEN>"));
+            Check("普通文本保留", clean.Contains("account"));
+
+            Redactor.AddSensitive("SomeAccountName");
+            string c2 = Redactor.Clean("login SomeAccountName ok");
+            Check("自定义敏感词被脱敏", c2.Contains("<REDACTED>") && !c2.Contains("SomeAccountName"));
+        }
+
+        private static void MockSampleShape()
+        {
+            var items = MockDiagnostics.Build();
+            Check("虚构样本 22 项", items.Count == 22);
+
+            int key = 0;
+            foreach (var i in items) if (i.Key) key++;
+            Check("虚构样本 9 个关键项", key == 9);
+
+            var before = VerdictEvaluator.Evaluate(items);
+            Check("慢项未完成时已能报偏离（L4）", before.Level == VerdictLevel.L4);
+            Check("慢项未完成时未确定 3 项（C2/K4/S3）", before.UnknownIds.Count == 3);
+
+            MockDiagnostics.ResolveSlow(items);
+            var after = VerdictEvaluator.Evaluate(items);
+            Check("慢项完成后仍为 L4", after.Level == VerdictLevel.L4);
+            Check("虚构样本含 1 项偏离", after.Deviations == 1);
+            Check("虚构样本保留 1 项未知（只读不写探测）", after.UnknownIds.Count == 1);
+        }
+
+        private static void SettingsDefaults()
+        {
+            var d = AppSettings.DefaultDataRoot();
+            Check("数据根非空", !string.IsNullOrWhiteSpace(d));
+            Check("数据根为绝对路径", Path.IsPathRooted(d));
+            Check("默认不落在 C 盘用户目录（E 盘存在时）",
+                !Directory.Exists(@"E:\") || d.StartsWith(@"E:\", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static CheckItem It(string id, bool key, CheckResult result, CheckResult? expected, Evidence evi)
+        {
+            var i = new CheckItem(id, id, "g", key);
+            i.Result = result;
+            i.Expected = expected;
+            i.Evi = evi;
+            i.Basis = "selftest";
+            return i;
+        }
+
+        private static bool NoVerdictWord(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            return s.IndexOf("通过", StringComparison.Ordinal) < 0
+                   && s.IndexOf("一致", StringComparison.Ordinal) < 0
+                   && s.IndexOf("正常", StringComparison.Ordinal) < 0
+                   && s.IndexOf("干净", StringComparison.Ordinal) < 0;
+        }
+
+        private static void Check(string name, bool ok)
+        {
+            _total++;
+            if (!ok) _failures++;
+            Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name);
+        }
+    }
+}
