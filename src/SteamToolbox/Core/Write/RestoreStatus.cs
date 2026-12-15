@@ -23,6 +23,8 @@ namespace SteamToolbox.Core.Write
         VerificationFailedRolledBack,
         CommitRecordFailedRolledBack,
         RollbackFailedSafeHalt,
-        SafeHalt
+        SafeHalt,
+        // 追加在末尾，避免改变既有状态的数值。
+        RejectedRealMode
     }
 }

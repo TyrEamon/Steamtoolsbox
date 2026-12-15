@@ -63,8 +63,32 @@ namespace SteamToolbox.SelfTest
                 configRef != null && loginRef != null);
 
             File.WriteAllBytes(configPath, configPreRestore);
+
+            byte[] configBeforeRejected = File.ReadAllBytes(configPath);
+            byte[] loginBeforeRejected = File.ReadAllBytes(loginPath);
+            bool dataRootExisted = Directory.Exists(dataRoot);
+            int backupFileCount = CountFiles(backupRoot);
+
+            RestoreResult realMode = RestoreService.Restore(
+                configRef, steamRoot, dataRoot, false);
+            check("恢复：simulation=false 在读取前拒绝且不改动目标/数据根/备份",
+                realMode.Status == RestoreStatus.RejectedRealMode
+                && !realMode.Succeeded
+                && !realMode.SafeHalt
+                && realMode.TransactionDirectory == null
+                && BytesEqual(File.ReadAllBytes(configPath), configBeforeRejected)
+                && BytesEqual(File.ReadAllBytes(loginPath), loginBeforeRejected)
+                && Directory.Exists(dataRoot) == dataRootExisted
+                && backupFileCount >= 0
+                && CountFiles(backupRoot) == backupFileCount);
+
+            RestoreResult nullRealMode = RestoreService.Restore(
+                null, steamRoot, dataRoot, false);
+            check("恢复：simulation=false 优先于空引用校验",
+                nullRealMode.Status == RestoreStatus.RejectedRealMode);
+
             RestoreResult configResult = RestoreService.Restore(
-                configRef, steamRoot, dataRoot);
+                configRef, steamRoot, dataRoot, true);
             check("恢复：大号 config.vdf 成功且目标等于备份",
                 configResult.Status == RestoreStatus.Restored
                 && BytesEqual(File.ReadAllBytes(configPath), configOriginal));
@@ -84,7 +108,7 @@ namespace SteamToolbox.SelfTest
 
             File.WriteAllBytes(loginPath, loginPreRestore);
             RestoreResult loginResult = RestoreService.Restore(
-                loginRef, steamRoot, dataRoot);
+                loginRef, steamRoot, dataRoot, true);
             check("恢复：loginusers.vdf 成功且目标等于备份",
                 loginResult.Status == RestoreStatus.Restored
                 && BytesEqual(File.ReadAllBytes(loginPath), loginOriginal));
@@ -96,7 +120,7 @@ namespace SteamToolbox.SelfTest
                 steamRoot, defaultBackupRoot, BackupStore.ConfigFileName);
             File.WriteAllBytes(configPath, configPreRestore);
             RestoreResult defaultLayout = RestoreService.Restore(
-                defaultRef, steamRoot, defaultDataRoot);
+                defaultRef, steamRoot, defaultDataRoot, true);
             check("恢复：默认数据根内的备份根可用",
                 defaultLayout.Status == RestoreStatus.Restored
                 && BytesEqual(File.ReadAllBytes(configPath), configOriginal));
@@ -105,7 +129,7 @@ namespace SteamToolbox.SelfTest
             Directory.CreateDirectory(blockedDataRoot);
             File.WriteAllText(Path.Combine(blockedDataRoot, "txn"), "not-a-directory");
             RestoreResult txnFailed = RestoreService.Restore(
-                loginRef, steamRoot, blockedDataRoot);
+                loginRef, steamRoot, blockedDataRoot, true);
             check("恢复：事务目录不可写时拒绝且目标不变",
                 txnFailed.Status == RestoreStatus.TxnRecordFailed
                 && BytesEqual(File.ReadAllBytes(loginPath), loginOriginal));
@@ -116,7 +140,7 @@ namespace SteamToolbox.SelfTest
                 configPath, FileMode.Open, FileAccess.Read, FileShare.None))
             {
                 locked = RestoreService.Restore(
-                    configRef, steamRoot, dataRoot);
+                    configRef, steamRoot, dataRoot, true);
             }
             check("恢复：目标被占用时拒绝且目标不变",
                 locked.Status == RestoreStatus.RejectedTargetInUse
@@ -125,7 +149,8 @@ namespace SteamToolbox.SelfTest
             RestoreResult overlap = RestoreService.Restore(
                 configRef,
                 steamRoot,
-                Path.Combine(steamRoot, "data"));
+                Path.Combine(steamRoot, "data"),
+                true);
             check("恢复：数据根位于 Steam 根内时拒绝且目标不变",
                 overlap.Status == RestoreStatus.RejectedPathOverlap
                 && Sha(File.ReadAllBytes(configPath)) == configAfterRestore);
@@ -133,7 +158,7 @@ namespace SteamToolbox.SelfTest
             string movedConfig = configPath + ".moved";
             File.Move(configPath, movedConfig);
             RestoreResult missing = RestoreService.Restore(
-                configRef, steamRoot, dataRoot);
+                configRef, steamRoot, dataRoot, true);
             check("恢复：目标缺失时拒绝且不创建目标",
                 missing.Status == RestoreStatus.RejectedTargetMissing
                 && !File.Exists(configPath));
@@ -146,7 +171,7 @@ namespace SteamToolbox.SelfTest
             File.WriteAllBytes(configPath, configOriginal);
 
             RestoreResult invalidResult = RestoreService.Restore(
-                invalidRef, steamRoot, dataRoot);
+                invalidRef, steamRoot, dataRoot, true);
             check("恢复：结果不是有效 VDF 时从 orig 回滚",
                 invalidResult.Status == RestoreStatus.VerificationFailedRolledBack
                 && BytesEqual(File.ReadAllBytes(configPath), configOriginal)
@@ -202,13 +227,13 @@ namespace SteamToolbox.SelfTest
                     BackupStore.PayloadFileName));
             byte[] beforeTamperCheck = File.ReadAllBytes(configPath);
             RestoreResult tampered = RestoreService.Restore(
-                configRef, steamRoot, dataRoot);
+                configRef, steamRoot, dataRoot, true);
             check("恢复：payload 篡改被再次 Verify 拒绝且目标不变",
                 tampered.Status == RestoreStatus.RejectedSource
                 && BytesEqual(File.ReadAllBytes(configPath), beforeTamperCheck)
                 && !tampered.SafeHalt);
 
-            check("恢复：公共入口只接受 BackupRef，不接受任意来源路径",
+            check("恢复：公共入口只接受 BackupRef 且强制 simulation 参数",
                 OnlyBackupRefEntry());
         }
 
@@ -245,15 +270,36 @@ namespace SteamToolbox.SelfTest
                 if (method.Name != "Restore") continue;
                 found = true;
                 ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != 3
+                if (parameters.Length != 4
                     || parameters[0].ParameterType != typeof(BackupRef)
                     || parameters[1].ParameterType != typeof(string)
-                    || parameters[2].ParameterType != typeof(string))
+                    || parameters[2].ParameterType != typeof(string)
+                    || parameters[3].ParameterType != typeof(bool)
+                    || parameters[3].IsOptional
+                    || !string.Equals(
+                        parameters[3].Name,
+                        "simulation",
+                        StringComparison.Ordinal))
                 {
                     return false;
                 }
             }
             return found;
+        }
+
+        private static int CountFiles(string root)
+        {
+            try
+            {
+                return Directory.Exists(root)
+                    ? Directory.GetFiles(
+                        root, "*", SearchOption.AllDirectories).Length
+                    : 0;
+            }
+            catch (Exception)
+            {
+                return -1;
+            }
         }
 
         private static bool ChecksumsMatch(

@@ -11,6 +11,7 @@ namespace SteamToolbox.Core.Write
     /// <summary>
     /// 单文件恢复事务核心。入口只接受 BackupStore 签发的 BackupRef；没有
     /// “从报告/任意路径恢复”的重载。调用方必须显式调用 Restore，本类不自动运行。
+    /// 入口还要求显式 simulation=true；simulation=false 在任何读取或写入前拒绝。
     ///
     /// 顺序：再次 Verify → 路径分离/目标/空间/占用预检 → pre-restore Snapshot.Take
     /// → txn 计划 → 同卷 staging + 哈希 → File.Replace(staging,target,orig)
@@ -28,8 +29,24 @@ namespace SteamToolbox.Core.Write
         public static RestoreResult Restore(
             BackupRef reference,
             string steamRoot,
-            string dataRoot)
+            string dataRoot,
+            bool simulation)
         {
+            // 必须最先判断：不读取 reference，不访问路径，不创建日志/事务/快照。
+            if (!simulation)
+            {
+                return new RestoreResult(
+                    RestoreStatus.RejectedRealMode,
+                    "真实恢复模式未启用，拒绝读取或写入",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    false);
+            }
+
             if (reference == null)
                 return Fail(RestoreStatus.RejectedInvalidArgument, "备份引用为空");
 

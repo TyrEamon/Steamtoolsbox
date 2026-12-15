@@ -38,9 +38,50 @@ namespace SteamToolbox.SelfTest
             string root)
         {
             MainAndAltStRoundTrip(check, root);
+            AlternatingK1TwentyTimes(check, root);
             Rejections(check, root);
             SnapshotFailure(check, root);
             PublicApiOnlyAllowsSimulation(check);
+        }
+
+        private static void AlternatingK1TwentyTimes(
+            Action<string, bool> check,
+            string root)
+        {
+            Scenario fixture = CreateScenario(
+                Path.Combine(root, "twenty-k1-moves"), true, false);
+            byte[] configBefore = File.ReadAllBytes(fixture.ConfigVdf);
+            byte[] loginBefore = File.ReadAllBytes(fixture.LoginVdf);
+            bool consistent = true;
+
+            for (int i = 0; i < 20; i++)
+            {
+                bool moveToPark = i % 2 == 0;
+                SwitchExecutionResult result = SwitchExecutionService.Execute(
+                    moveToPark ? SwitchPreset.Main : SwitchPreset.AltSt,
+                    fixture.SteamRoot,
+                    fixture.DataRoot,
+                    fixture.BackupRoot,
+                    true);
+                string present = moveToPark ? fixture.ParkDll : fixture.RootDll;
+                string absent = moveToPark ? fixture.RootDll : fixture.ParkDll;
+                if (result.Status != SwitchExecutionStatus.Committed
+                    || string.IsNullOrEmpty(result.SnapshotId)
+                    || !VerifySnapshot(fixture.BackupRoot, result.SnapshotId)
+                    || !File.Exists(present)
+                    || File.Exists(absent)
+                    || !BytesEqual(File.ReadAllBytes(present), fixture.K1Bytes)
+                    || !BytesEqual(File.ReadAllBytes(fixture.ConfigVdf), configBefore)
+                    || !BytesEqual(File.ReadAllBytes(fixture.LoginVdf), loginBefore))
+                {
+                    consistent = false;
+                    break;
+                }
+            }
+
+            check("切换执行：模拟 K1 往返 20 次无漂移且每次快照可校验",
+                consistent && File.Exists(fixture.RootDll)
+                && !File.Exists(fixture.ParkDll));
         }
 
         private static void MainAndAltStRoundTrip(
