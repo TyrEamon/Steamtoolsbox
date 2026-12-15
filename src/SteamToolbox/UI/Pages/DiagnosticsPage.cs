@@ -65,8 +65,7 @@ namespace SteamToolbox.UI.Pages
             _list.Columns.Add("结果", 90);
             _list.Columns.Add("期望", 90);
             _list.Columns.Add("符合性", 90);
-            _list.Columns.Add("证据等级", 100);
-            _list.Columns.Add("说明", 380);
+            _list.Columns.Add("证据等级", 110);
             _list.SelectedIndexChanged += delegate { ShowDetail(); };
             root.Controls.Add(_list, 0, 1);
 
@@ -107,14 +106,13 @@ namespace SteamToolbox.UI.Pages
                         _list.Groups.Add(g);
                     }
 
-                    var row = new ListViewItem(new[]
+                    var row = new ListViewItem(new string[]
                     {
                         it.Key ? "★ " + it.Id + "  " + it.Name : "   " + it.Id + "  " + it.Name,
                         CheckItem.ResultText(it.Result),
                         it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—",
                         CheckItem.ConformanceText(it.ConformanceKind),
-                        CheckItem.EvidenceText(it.Evi),
-                        it.Basis ?? string.Empty
+                        CheckItem.EvidenceText(it.Evi)
                     });
                     row.Group = g;
                     row.Tag = it;
