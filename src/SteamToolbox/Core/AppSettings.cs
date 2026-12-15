@@ -26,6 +26,9 @@ namespace SteamToolbox.Core
         public string SteamToolsExe;
         public string OstSourceRoot;
         public string SmallAccountId;
+
+        /// <summary>Hubcap Manifest 的 API 密钥。只落在本机 settings.ini，绝不进仓库。</summary>
+        public string HubcapKey;
         public bool StopSteamBeforeSwitch = true;
         public bool LaunchAfterSwitch = true;
 
@@ -75,6 +78,7 @@ namespace SteamToolbox.Core
                         case "steamtoolsexe": s.SteamToolsExe = v; break;
                         case "ostsourceroot": s.OstSourceRoot = v; break;
                         case "smallaccountid": s.SmallAccountId = v; break;
+                        case "hubcapkey": s.HubcapKey = v; break;
                         case "stopsteambeforeswitch": s.StopSteamBeforeSwitch = ParseBool(v, true); break;
                         case "launchafterswitch": s.LaunchAfterSwitch = ParseBool(v, true); break;
                     }
@@ -102,6 +106,7 @@ namespace SteamToolbox.Core
                 sb.AppendLine("steamtoolsexe=" + (SteamToolsExe ?? string.Empty));
                 sb.AppendLine("ostsourceroot=" + (OstSourceRoot ?? string.Empty));
                 sb.AppendLine("smallaccountid=" + (SmallAccountId ?? string.Empty));
+                sb.AppendLine("hubcapkey=" + (HubcapKey ?? string.Empty));
                 sb.AppendLine("stopsteambeforeswitch=" + (StopSteamBeforeSwitch ? "1" : "0"));
                 sb.AppendLine("launchafterswitch=" + (LaunchAfterSwitch ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);

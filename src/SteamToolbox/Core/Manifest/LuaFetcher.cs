@@ -15,6 +15,9 @@ namespace SteamToolbox.Core.Manifest
     public interface ILuaHttp
     {
         bool TryGet(string url, out string body, out string message);
+
+        /// <summary>带 Bearer 的取文本（hubcap 的额度接口要密钥）。</summary>
+        bool TryGetWithBearer(string url, string bearer, out string body, out string message);
     }
 
     /// <summary>
@@ -37,6 +40,16 @@ namespace SteamToolbox.Core.Manifest
 
         public bool TryGet(string url, out string body, out string message)
         {
+            return TryGetCore(url, null, out body, out message);
+        }
+
+        public bool TryGetWithBearer(string url, string bearer, out string body, out string message)
+        {
+            return TryGetCore(url, bearer, out body, out message);
+        }
+
+        private bool TryGetCore(string url, string bearer, out string body, out string message)
+        {
             body = string.Empty;
             message = string.Empty;
             try
@@ -50,6 +63,10 @@ namespace SteamToolbox.Core.Manifest
                 request.Accept = "text/plain,*/*";
                 request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                 request.Proxy = ResolveProxy();
+                if (!string.IsNullOrWhiteSpace(bearer))
+                {
+                    request.Headers["Authorization"] = "Bearer " + bearer.Trim();
+                }
 
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {

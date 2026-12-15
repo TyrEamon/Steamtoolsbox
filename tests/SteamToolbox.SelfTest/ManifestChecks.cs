@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using SteamToolbox.Core.Manifest;
 
@@ -201,6 +202,116 @@ namespace SteamToolbox.SelfTest
             Directory.CreateDirectory(Path.Combine(ostRoot, "bin"));
             File.WriteAllText(Path.Combine(ostRoot, "bin", "dwmapi.dll"), string.Empty, new UTF8Encoding(false));
             check("清单: 有 bin\\dwmapi 判为 OST", LuaInstaller.Detect(ostRoot) == LuaBackend.OpenSteamTool, "-");
+
+            RunHubcapChecks(check, root, steam, backups);
+        }
+
+        /// <summary>
+        /// hubcap 清单包：ZIP 解包、串号/非 ZIP 拒绝、lua 与 manifest 一起落盘、同名清单跳过、
+        /// 额度解析、Bearer 透传。全部离线（ZIP 在内存里现造）。
+        /// </summary>
+        private static void RunHubcapChecks(Action<string, bool, string> check, string root, string steam, string backups)
+        {
+            const string hubLua =
+                "addappid(646570,1,\"3f2a0e8c9b4b0d1f6d8a3c5e7b9d1f3a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d\")\r\n" +
+                "setManifestid(228983,\"8124929965194586177\",648216)\r\n" +
+                "addappid(646572,1,\"d46524b47e7a9384e6b575394a6e96940634c8db3f58e829182eb486ca60e425\")\r\n" +
+                "setManifestid(646572,\"2910015420030023273\",193442508)\r\n";
+
+            var files = new Dictionary<string, byte[]>();
+            files["646570.lua"] = Encoding.UTF8.GetBytes(hubLua);
+            files["646572_2910015420030023273.manifest"] = new byte[] { 1, 2, 3, 4, 5 };
+            files["646573_5221386008033040636.manifest"] = new byte[] { 6, 7, 8 };
+            byte[] zip = BuildZip(files);
+
+            HubcapPackage package;
+            string message;
+            check("hubcap: ZIP 能解开", HubcapPackage.TryOpen(646570, zip, out package, out message), message);
+            check("hubcap: 读到 2 个清单", package != null && package.Manifests.Count == 2,
+                package == null ? "-" : package.Manifests.Count.ToString());
+            check("hubcap: lua 带三参清单号能解析",
+                package != null && package.LuaText.IndexOf("\"2910015420030023273\",193442508", StringComparison.Ordinal) >= 0, "-");
+            check("hubcap: 清单名解析出 depot",
+                package != null && package.Manifests[0].DepotId == 646572,
+                package == null ? "-" : package.Manifests[0].FileName);
+
+            HubcapPackage bad;
+            check("hubcap: 非 ZIP 被拒", !HubcapPackage.TryOpen(646570, Encoding.UTF8.GetBytes("not a zip"), out bad, out message), message);
+            check("hubcap: 空包被拒", !HubcapPackage.TryOpen(646570, new byte[0], out bad, out message), message);
+
+            var wrongIdZip = new Dictionary<string, byte[]>();
+            wrongIdZip["646570.lua"] = Encoding.UTF8.GetBytes(SampleLua);
+            wrongIdZip["646572_2910015420030023273.manifest"] = new byte[] { 9 };
+            check("hubcap: 包里 lua 串号被拒",
+                !HubcapPackage.TryOpen(999001, BuildZip(wrongIdZip), out bad, out message), message);
+
+            // ---- 落盘：lua + manifest 一起 ----
+            HubcapInstallResult wrote = HubcapInstaller.Install(steam, backups, 646570, package, LuaBackend.SteamTools, true);
+            check("hubcap: 一起落盘成功", wrote.Ok, wrote.Message);
+            check("hubcap: 写了 2 个清单", wrote.ManifestsWritten == 2, wrote.ManifestsWritten.ToString());
+            check("hubcap: 清单进了 depotcache",
+                File.Exists(Path.Combine(steam, HubcapInstaller.DepotCacheRelative, "646572_2910015420030023273.manifest")),
+                wrote.LuaRelativePath);
+            string hubWritten = Path.Combine(steam, "config", "st-plug-in", "646570.lua");
+            string hubContent = File.Exists(hubWritten) ? File.ReadAllText(hubWritten, Encoding.UTF8) : string.Empty;
+            check("hubcap: 落盘 lua 按后端转了 ST 形态",
+                hubContent.IndexOf("addappid(646572,0,\"", StringComparison.Ordinal) >= 0
+                && hubContent.IndexOf("setManifestid(646572,\"2910015420030023273\")", StringComparison.Ordinal) >= 0,
+                Squash(hubContent));
+
+            HubcapInstallResult again = HubcapInstaller.Install(steam, backups, 646570, package, LuaBackend.SteamTools, true);
+            check("hubcap: 重复写时同名清单跳过", again.Ok && again.ManifestsWritten == 0 && again.ManifestsSkipped == 2,
+                again.ManifestsSkipped.ToString());
+
+            // ---- 取数 ----
+            var zipHttp = new FakeZipHttp();
+            zipHttp.Body[HubcapSource.PackageUrl(646570)] = zip;
+            string hubCache = Path.Combine(root, "hubcap-cache");
+            HubcapFetchResult hubFetch = HubcapSource.Fetch(646570, "test-key", hubCache, zipHttp);
+            check("hubcap: 取包成功", hubFetch.Ok && hubFetch.Package != null, hubFetch.Message);
+            check("hubcap: Bearer 透传给请求", zipHttp.LastBearer == "test-key", zipHttp.LastBearer);
+            check("hubcap: 成功后写了本地缓存", File.Exists(HubcapSource.CachePath(hubCache, 646570)), hubCache);
+
+            HubcapFetchResult noKey = HubcapSource.Fetch(646570, string.Empty, hubCache, new FakeZipHttp());
+            check("hubcap: 没密钥直接拒", !noKey.Ok, noKey.Message);
+
+            var deadZip = new FakeZipHttp();
+            deadZip.Fail.Add(HubcapSource.PackageUrl(646570));
+            HubcapFetchResult fromCache = HubcapSource.Fetch(646570, "test-key", hubCache, deadZip);
+            check("hubcap: 在线失败退回本地缓存", fromCache.Ok && fromCache.FromCache, fromCache.Message);
+
+            // ---- 额度 ----
+            HubcapUsage usage;
+            const string statsJson =
+                "{\"user_id\":\"1\",\"daily_usage\":7,\"daily_limit\":25,\"api_key_expires_at\":\"2026-12-22T17:53:32\"}";
+            check("hubcap: 额度能解析", HubcapSource.TryParseUsage(statsJson, out usage, out message), message);
+            check("hubcap: 额度数值正确", usage != null && usage.Used == 7 && usage.Limit == 25,
+                usage == null ? "-" : usage.Describe());
+            check("hubcap: 额度到期时间带上", usage != null && usage.ExpiresAt.Length > 0, usage == null ? "-" : usage.ExpiresAt);
+            HubcapUsage none;
+            check("hubcap: 没有额度字段时判失败", !HubcapSource.TryParseUsage("{\"status\":\"ok\"}", out none, out message), message);
+            check("hubcap: 401 提示密钥问题",
+                SystemProxyZipClient.DescribeStatus(401).IndexOf("密钥", StringComparison.Ordinal) >= 0, "-");
+            check("hubcap: 429 提示额度", SystemProxyZipClient.DescribeStatus(429).IndexOf("额度", StringComparison.Ordinal) >= 0, "-");
+        }
+
+        private static byte[] BuildZip(Dictionary<string, byte[]> files)
+        {
+            using (var memory = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(memory, ZipArchiveMode.Create, true))
+                {
+                    foreach (var pair in files)
+                    {
+                        ZipArchiveEntry entry = archive.CreateEntry(pair.Key, CompressionLevel.Fastest);
+                        using (Stream stream = entry.Open())
+                        {
+                            stream.Write(pair.Value, 0, pair.Value.Length);
+                        }
+                    }
+                }
+                return memory.ToArray();
+            }
         }
 
         private static void WriteInt32(byte[] buffer, int offset, int value)
@@ -227,6 +338,33 @@ namespace SteamToolbox.SelfTest
             {
                 body = string.Empty;
                 message = string.Empty;
+                if (Fail.Contains(url))
+                {
+                    message = "测试里指定的失败";
+                    return false;
+                }
+                if (Body.TryGetValue(url, out body)) return true;
+                message = "测试里没有配置这个地址";
+                return false;
+            }
+
+            public bool TryGetWithBearer(string url, string bearer, out string body, out string message)
+            {
+                return TryGet(url, out body, out message);
+            }
+        }
+
+        private sealed class FakeZipHttp : IZipHttp
+        {
+            public readonly Dictionary<string, byte[]> Body = new Dictionary<string, byte[]>();
+            public readonly List<string> Fail = new List<string>();
+            public string LastBearer = string.Empty;
+
+            public bool TryGetZip(string url, string bearer, out byte[] body, out string message)
+            {
+                body = null;
+                message = string.Empty;
+                LastBearer = bearer ?? string.Empty;
                 if (Fail.Contains(url))
                 {
                     message = "测试里指定的失败";

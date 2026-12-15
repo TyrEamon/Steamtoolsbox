@@ -27,6 +27,7 @@
     <Reference Include="System.Web.Extensions">
       <Private>false</Private>
     </Reference>
+    <Reference Include="System.IO.Compression" />
   </ItemGroup>
 
   <ItemGroup>

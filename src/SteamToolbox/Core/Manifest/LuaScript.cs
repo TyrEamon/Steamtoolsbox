@@ -24,6 +24,9 @@ namespace SteamToolbox.Core.Manifest
         public string Key = string.Empty;
         public string ManifestId = string.Empty;
 
+        /// <summary>OST 三参 setManifestid 的第三个值（原样保留，hubcap 用它写清单大小）。</summary>
+        public string ManifestSize = string.Empty;
+
         /// <summary>原文里本来就有这个 depot 的 addappid 语句（没有的话渲染时也不要凭空加）。</summary>
         public bool HadAddAppId;
 
@@ -62,7 +65,7 @@ namespace SteamToolbox.Core.Manifest
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         private static readonly Regex ManifestIdLine = new Regex(
-            @"^\s*setmanifestid\s*\(\s*(\d{1,10})\s*,\s*""([^""]*)""\s*(?:,\s*\d+\s*)?\)\s*;?\s*$",
+            @"^\s*setmanifestid\s*\(\s*(\d{1,10})\s*,\s*""([^""]*)""\s*(?:,\s*(\d+)\s*)?\)\s*;?\s*$",
             RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         private static readonly Regex ManifestModeLine = new Regex(
@@ -173,6 +176,7 @@ namespace SteamToolbox.Core.Manifest
                     }
                     LuaEntry entry = script.FindOrCreate(depot);
                     entry.ManifestId = gid;
+                    if (m.Groups[3].Success) entry.ManifestSize = m.Groups[3].Value;
                     continue;
                 }
 
@@ -233,7 +237,8 @@ namespace SteamToolbox.Core.Manifest
                     }
                     else
                     {
-                        sb.AppendLine("setManifestid(" + Num(e.DepotId) + ",\"" + e.ManifestId + "\",0)");
+                        string size = e.ManifestSize.Length > 0 ? e.ManifestSize : "0";
+                        sb.AppendLine("setManifestid(" + Num(e.DepotId) + ",\"" + e.ManifestId + "\"," + size + ")");
                     }
                 }
             }

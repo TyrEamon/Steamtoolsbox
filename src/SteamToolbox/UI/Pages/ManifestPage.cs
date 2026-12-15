@@ -45,9 +45,13 @@ namespace SteamToolbox.UI.Pages
             Text = string.Empty
         };
         private readonly Label _result = Theme.Sub(string.Empty);
+        private readonly TextBox _hubKey = new TextBox { Width = 320, UseSystemPasswordChar = true };
+        private readonly FlatButton _saveKey = new FlatButton { Text = "保存密钥", Width = 100 };
+        private readonly Label _quota = Theme.Sub(string.Empty);
 
         private string _text = string.Empty;
         private int _fetchedAppId;
+        private HubcapPackage _package;
         private bool _armed;
 
         public ManifestPage(SessionView view)
@@ -65,6 +69,7 @@ namespace SteamToolbox.UI.Pages
             _write.Click += delegate { OnWrite(); };
             _overwrite.CheckedChanged += delegate { Disarm(); };
             _appId.TextChanged += delegate { Disarm(); };
+            _saveKey.Click += delegate { SaveHubcapKey(); };
 
             var stack = new FlowLayoutPanel
             {
@@ -97,39 +102,49 @@ namespace SteamToolbox.UI.Pages
             rows.Controls.Add(RowLabel("App ID"), 0, 0);
             rows.Controls.Add(appRow, 1, 0);
 
-            rows.Controls.Add(RowLabel("写入后端"), 0, 1);
-            rows.Controls.Add(_backend, 1, 1);
+            var keyRow = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card, WrapContents = false };
+            keyRow.Controls.Add(_hubKey);
+            keyRow.Controls.Add(_saveKey);
+            keyRow.Controls.Add(_quota);
+            rows.Controls.Add(RowLabel("Hubcap 密钥"), 0, 1);
+            rows.Controls.Add(keyRow, 1, 1);
+
+            _quota.MaximumSize = new Size(420, 0);
+
+            rows.Controls.Add(RowLabel("写入后端"), 0, 2);
+            rows.Controls.Add(_backend, 1, 2);
 
             _backendHint.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 2);
-            rows.Controls.Add(_backendHint, 1, 2);
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 3);
+            rows.Controls.Add(_backendHint, 1, 3);
 
-            rows.Controls.Add(RowLabel("预览"), 0, 3);
-            rows.Controls.Add(_preview, 1, 3);
+            rows.Controls.Add(RowLabel("预览"), 0, 4);
+            rows.Controls.Add(_preview, 1, 4);
 
             _info.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 4);
-            rows.Controls.Add(_info, 1, 4);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 5);
-            rows.Controls.Add(_overwrite, 1, 5);
+            rows.Controls.Add(_info, 1, 5);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 6);
+            rows.Controls.Add(_overwrite, 1, 6);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card };
             buttons.Controls.Add(_write);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 6);
-            rows.Controls.Add(buttons, 1, 6);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 7);
-            rows.Controls.Add(_warn, 1, 7);
+            rows.Controls.Add(buttons, 1, 7);
 
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 8);
-            rows.Controls.Add(_result, 1, 8);
+            rows.Controls.Add(_warn, 1, 8);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 9);
+            rows.Controls.Add(_result, 1, 9);
 
             stack.Controls.Add(rows);
 
             var tip = Theme.Sub(
-                "说明：只从公开源取 lua（maniLuahub、cf-manifest-hub），走系统代理；取不到时用上次的本地缓存。"
-                + "工具不会替你拉游戏档案，也不改加载器状态——那些仍然由首页的模式切换负责。");
+                "取数顺序：填了 Hubcap 密钥就先取它的清单包（lua + 对应版本的 manifest），取不到再退回免费的公开源"
+                + "（maniLuahub、cf-manifest-hub，只有 lua）。全部走系统代理，取过的会缓存在本机。"
+                + "Hubcap 有每日额度限制，别拿它批量刷。工具不会替你拉游戏档案，也不改加载器状态——那些仍由首页的模式切换负责。");
             tip.MaximumSize = new Size(880, 0);
             stack.Controls.Add(tip);
 
@@ -139,8 +154,60 @@ namespace SteamToolbox.UI.Pages
 
         public override void RefreshView()
         {
+            if (_v.Settings != null)
+            {
+                string saved = _v.Settings.HubcapKey ?? string.Empty;
+                if (!_hubKey.Focused) _hubKey.Text = saved;
+            }
             RefreshBackendHint();
             Disarm();
+        }
+
+        private void SaveHubcapKey()
+        {
+            if (_v.Settings == null) return;
+            _v.Settings.HubcapKey = _hubKey.Text.Trim();
+            _v.Settings.Save();
+            _result.ForeColor = Theme.Ok;
+            _result.Text = _hubKey.Text.Trim().Length == 0
+                ? "已清空密钥：只用免费的公开源（maniLuahub / cf-manifest-hub）。"
+                : "密钥已存到本机设置文件（不会随程序或日志发出）。";
+            RefreshQuota();
+        }
+
+        /// <summary>顺带看一眼今日额度；失败不打扰，只在标签上写一行。</summary>
+        private void RefreshQuota()
+        {
+            if (_v.Settings == null) return;
+            string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
+            if (key.Length == 0)
+            {
+                _quota.Text = "没填密钥：只用免费源";
+                _quota.ForeColor = Theme.TextSub;
+                return;
+            }
+
+            _quota.Text = "正在查额度…";
+            _quota.ForeColor = Theme.TextSub;
+            var http = new SystemProxyHttp();
+            Task.Run(delegate
+            {
+                HubcapUsage usage;
+                string message;
+                bool ok = HubcapSource.TryReadUsage(key, http, out usage, out message);
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        _quota.ForeColor = ok ? Theme.TextSub : Theme.Undetermined;
+                        _quota.Text = ok ? usage.Describe() : "额度没查到：" + message;
+                    });
+                }
+                catch (Exception)
+                {
+                    // 页面已释放时忽略回填。
+                }
+            });
         }
 
         private static Label RowLabel(string text)
@@ -227,20 +294,35 @@ namespace SteamToolbox.UI.Pages
             _info.Text = string.Empty;
             _preview.Text = string.Empty;
             _text = string.Empty;
+            _package = null;
             _fetchedAppId = 0;
 
-            string cacheDir = Path.Combine(_v.Settings.DataRoot ?? string.Empty, "lua-cache");
+            string dataRoot = _v.Settings.DataRoot ?? string.Empty;
+            string cacheDir = Path.Combine(dataRoot, "lua-cache");
+            string hubCache = Path.Combine(dataRoot, "hubcap-cache");
+            string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
             var http = new SystemProxyHttp();
 
             Task.Run(delegate
             {
-                LuaFetchResult fetched = LuaFetcher.Fetch(appId, cacheDir, http, string.Empty);
+                HubcapFetchResult hub = null;
+                if (key.Length > 0)
+                {
+                    hub = HubcapSource.Fetch(appId, key, hubCache, new SystemProxyZipClient());
+                }
+
+                LuaFetchResult fetched = null;
+                if (hub == null || !hub.Ok)
+                {
+                    fetched = LuaFetcher.Fetch(appId, cacheDir, http, string.Empty);
+                }
+
                 int occurrences;
                 string appInfoMessage;
                 AppInfoPresence presence = AppInfoIndex.Probe(root, appId, out occurrences, out appInfoMessage);
                 try
                 {
-                    BeginInvoke((Action)delegate { OnFetched(fetched, presence, occurrences, appInfoMessage); });
+                    BeginInvoke((Action)delegate { OnFetched(hub, fetched, presence, occurrences, appInfoMessage); });
                 }
                 catch (Exception)
                 {
@@ -249,15 +331,43 @@ namespace SteamToolbox.UI.Pages
             });
         }
 
-        private void OnFetched(LuaFetchResult fetched, AppInfoPresence presence, int occurrences, string appInfoMessage)
+        private void OnFetched(HubcapFetchResult hub, LuaFetchResult fetched, AppInfoPresence presence, int occurrences, string appInfoMessage)
         {
             _fetch.Enabled = true;
 
-            if (!fetched.Ok)
+            string hubNote = hub == null
+                ? "没填 Hubcap 密钥，只用免费源"
+                : (hub.Ok ? (hub.FromCache ? "Hubcap：用了本地缓存" : "Hubcap：已取到清单包") : "Hubcap：" + hub.Message);
+
+            if (hub != null && hub.Ok && hub.Package != null)
+            {
+                LuaScript hubScript;
+                string hubParse;
+                if (!LuaScript.TryParse(hub.Package.LuaText, out hubScript, out hubParse))
+                {
+                    _result.ForeColor = Theme.Bad;
+                    _result.Text = "清单包里的 lua 解析失败：" + hubParse;
+                    return;
+                }
+
+                _package = hub.Package;
+                _text = hub.Package.LuaText;
+                _fetchedAppId = hub.AppId;
+                _preview.Text = NormalizeNewlines(hub.Package.LuaText);
+                _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
+                _result.Text = "取到了。" + hubScript.Summary() + "　" + hubNote;
+                _info.Text = AppInfoLine(presence, occurrences, appInfoMessage) + "\r\n清单包：" + hub.Package.Summary();
+                return;
+            }
+
+            if (fetched == null || !fetched.Ok)
             {
                 _result.ForeColor = Theme.Bad;
-                _result.Text = "没取到：" + fetched.Message;
-                _info.Text = fetched.Tried.Count == 0 ? string.Empty : string.Join("　|　", fetched.Tried.ToArray());
+                _result.Text = "没取到：" + (fetched == null ? hubNote : fetched.Message);
+                var tried = new System.Collections.Generic.List<string>();
+                tried.Add(hubNote);
+                if (fetched != null) tried.AddRange(fetched.Tried);
+                _info.Text = tried.Count == 0 ? string.Empty : string.Join("　|　", tried.ToArray());
                 return;
             }
 
@@ -270,27 +380,33 @@ namespace SteamToolbox.UI.Pages
                 return;
             }
 
+            _package = null;
             _text = fetched.Text;
             _fetchedAppId = fetched.AppId;
-            _preview.Text = fetched.Text.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
+            _preview.Text = NormalizeNewlines(fetched.Text);
 
-            string appInfoLine;
+            _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
+            _result.Text = "取到了。" + script.Summary() + "　" + fetched.Describe() + "　" + hubNote;
+            _info.Text = AppInfoLine(presence, occurrences, appInfoMessage)
+                         + "\r\n没有清单包，只写 lua：Steam 会用库里记录的清单，版本可能不是最新的。";
+        }
+
+        private static string AppInfoLine(AppInfoPresence presence, int occurrences, string message)
+        {
             switch (presence)
             {
                 case AppInfoPresence.Present:
-                    appInfoLine = "本机已有该 appid 的档案痕迹（" + occurrences.ToString(CultureInfo.InvariantCulture) + " 处），写入后重启就能看到。";
-                    break;
+                    return "本机已有该 appid 的档案痕迹（" + occurrences.ToString(CultureInfo.InvariantCulture) + " 处），写入后重启就能看到。";
                 case AppInfoPresence.Missing:
-                    appInfoLine = "本机还没这个 appid 的档案：" + appInfoMessage + "。要先让 Steam 拉一次档案，lua 才会生效。";
-                    break;
+                    return "本机还没这个 appid 的档案：" + message + "。要先让 Steam 拉一次档案，lua 才会生效。";
                 default:
-                    appInfoLine = "档案状态未知：" + appInfoMessage;
-                    break;
+                    return "档案状态未知：" + message;
             }
+        }
 
-            _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
-            _result.Text = "取到了。" + script.Summary() + "　" + fetched.Describe();
-            _info.Text = appInfoLine;
+        private static string NormalizeNewlines(string text)
+        {
+            return text.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
         }
 
         private void OnWrite()
@@ -317,10 +433,15 @@ namespace SteamToolbox.UI.Pages
             {
                 string relative = Path.Combine(LuaInstaller.ResolveRelative(root, backend.Value),
                     _fetchedAppId.ToString(CultureInfo.InvariantCulture) + ".lua");
+                string extra = _package == null
+                    ? "没有清单包，只写 lua。\r\n"
+                    : "另外把 " + _package.Manifests.Count.ToString(CultureInfo.InvariantCulture) + " 个清单文件放进 " +
+                      HubcapInstaller.DepotCacheRelative + "（同名的跳过）。\r\n";
                 _armed = true;
                 _write.Text = "确认：现在就写";
-                _warn.Text = "将要写 1 个文件：" + relative + "\r\n"
-                             + "同名文件已存在时：" + (_overwrite.Checked ? "先备份到备份目录，再覆盖" : "直接停下，不覆盖") + "\r\n"
+                _warn.Text = "将要写：" + relative + "\r\n"
+                             + extra
+                             + "同名文件已存在时：" + (_overwrite.Checked ? "先备份到备份目录，再覆盖" : "直接停下，不覆盖 lua") + "\r\n"
                              + "不会动加载器、config.vdf、Steam 进程；写完需要你自己重启 Steam。"
                              + "再点一次这个按钮才会真的写。";
                 return;
@@ -331,9 +452,22 @@ namespace SteamToolbox.UI.Pages
             _result.ForeColor = Theme.TextSub;
             _result.Text = "正在写入…";
 
+            string backupRoot = _v.Settings.ResolvedBackupRoot;
+            if (_package != null && _package.AppId == _fetchedAppId)
+            {
+                HubcapInstallResult hubInstalled = HubcapInstaller.Install(
+                    root, backupRoot, _fetchedAppId, _package, backend.Value, _overwrite.Checked);
+                _write.Enabled = true;
+                _result.ForeColor = hubInstalled.Ok ? Theme.Ok : Theme.Bad;
+                _result.Text = hubInstalled.Message + (hubInstalled.Steps.Count == 0
+                    ? string.Empty
+                    : "\r\n" + string.Join("\r\n", hubInstalled.Steps.ToArray()));
+                return;
+            }
+
             LuaInstallResult installed = LuaInstaller.Install(
                 root,
-                _v.Settings.ResolvedBackupRoot,
+                backupRoot,
                 _fetchedAppId,
                 _text,
                 backend.Value,
