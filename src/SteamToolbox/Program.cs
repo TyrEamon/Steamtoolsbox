@@ -62,9 +62,10 @@ namespace SteamToolbox
                     "dataRoot", settings.DataRoot,
                     "mode", options.IsSimulation ? "simulation" : "read-only");
 
-                // 正常 UI 显式使用 Live；模拟模式使用不查询本机进程的 Simulation 来源。
+                // 正常 UI 显式使用 Live；模拟模式使用不查询本机进程/模块的 Simulation 来源。
                 IProcessFactSource processFacts = ProcessFactSources.ForUi(options.IsSimulation);
-                Application.Run(new MainForm(settings, log, processFacts));
+                IModuleFactSource moduleFacts = ModuleFactSources.ForUi(options.IsSimulation);
+                Application.Run(new MainForm(settings, log, processFacts, moduleFacts));
                 log.Write("app.exit", "reason", "user");
             }
         }

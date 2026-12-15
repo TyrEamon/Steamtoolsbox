@@ -40,18 +40,27 @@ namespace SteamToolbox.Core.Diag
 
     /// <summary>
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
-    /// P1/K1/K2/K3/C1/C2/C3/C4/S1/S2/A3 默认执行；C6 仅全面诊断执行。其余项只返回明确的占位。
-    /// 无进程事实来源参数时使用 Disabled 来源，绝不读取本机进程；只探测调用方传入的根目录，不写日志。
+    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/S1/S2/A3 默认执行；C6 仅全面诊断执行。其余项只返回明确的占位。
+    /// 未注入事实来源时使用 Disabled 来源，绝不读取本机进程；只探测调用方传入的根目录，不写日志。
     /// </summary>
     public static class DiagnosticsRunner
     {
         public static DiagnosticsRun Run(string steamRoot, bool full)
         {
-            return Run(steamRoot, full, ProcessFactSources.Default);
+            return Run(steamRoot, full, ProcessFactSources.Default, ModuleFactSources.Default);
         }
 
         public static DiagnosticsRun Run(
             string steamRoot, bool full, IProcessFactSource processFacts)
+        {
+            return Run(steamRoot, full, processFacts, ModuleFactSources.Default);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot,
+            bool full,
+            IProcessFactSource processFacts,
+            IModuleFactSource moduleFacts)
         {
             var run = new DiagnosticsRun(full);
 
@@ -121,6 +130,9 @@ namespace SteamToolbox.Core.Diag
                             probe = c6.Item;
                             run.C6Count = c6.Count;
                         }
+                        break;
+                    case DiagnosticProbeKind.E1:
+                        probe = LoadedModuleProbe.ProbeE1(steamRoot, moduleFacts);
                         break;
                 }
 

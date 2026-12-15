@@ -17,8 +17,8 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
-    /// P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
-    /// P1 只使用虚构进程事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
+    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1/E1 只使用虚构进程/模块事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
     /// </summary>
     internal static class Program
     {
@@ -52,6 +52,7 @@ namespace SteamToolbox.SelfTest
             ConfigFileProbeChecks();
             InjectionTraceProbeChecks();
             ProcessFactChecks();
+            LoadedModuleProbeChecks();
             DirectoryCountProbeChecks();
             LandingDirectoryProbeChecks();
             StorageSpaceProbeChecks();
@@ -73,13 +74,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -1069,6 +1070,281 @@ namespace SteamToolbox.SelfTest
                 && item.Basis.IndexOf("steam.exe", StringComparison.OrdinalIgnoreCase) < 0;
         }
 
+        private static void LoadedModuleProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            string root = Path.Combine(fixtures, "c1c4-valid");
+
+            var notRunning = LoadedModuleProbe.ProbeE1(
+                Path.Combine(fixtures, "c1-missing-root"),
+                new FakeModuleFactSource(ModuleFactResult.NotRunning()));
+            Check("E1 无进程 -> NotApplicable 且明确未运行",
+                notRunning.App == Applicability.NotApplicable
+                && notRunning.Result == CheckResult.Unknown
+                && notRunning.Evi == Evidence.Unknown
+                && notRunning.Basis.Contains("未运行")
+                && notRunning.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
+            Check("E1 元数据与空期望",
+                notRunning.Id == "E1" && notRunning.Key && notRunning.Group == "加载态"
+                && !notRunning.Expected.HasValue);
+
+            var disabled = LoadedModuleProbe.ProbeE1(root, ModuleFactSources.Default);
+            Check("E1 默认来源未注入 -> Unknown/Unknown",
+                disabled.Result == CheckResult.Unknown
+                && disabled.Evi == Evidence.Unknown
+                && disabled.Basis == "未注入模块事实来源");
+
+            var simulation = LoadedModuleProbe.ProbeE1(root, ModuleFactSources.Simulation);
+            Check("E1 模拟来源 -> Unknown/Unknown 且说明不检测",
+                simulation.Result == CheckResult.Unknown
+                && simulation.Evi == Evidence.Unknown
+                && simulation.Basis == "模拟模式不检测本机进程模块");
+
+            var queryFailed = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.QueryFailed()));
+            Check("E1 模块枚举失败 -> Unknown/Unknown",
+                queryFailed.Result == CheckResult.Unknown
+                && queryFailed.Evi == Evidence.Unknown
+                && queryFailed.Basis == "模块枚举失败");
+
+            var throwing = LoadedModuleProbe.ProbeE1(root, new ThrowingModuleFactSource());
+            Check("E1 来源异常不外泄 -> Unknown/Unknown",
+                throwing.Result == CheckResult.Unknown
+                && throwing.Evi == Evidence.Unknown
+                && throwing.Basis == "模块查询失败"
+                && throwing.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && throwing.Basis.IndexOf("InvalidOperation", StringComparison.Ordinal) < 0);
+
+            var nullSource = LoadedModuleProbe.ProbeE1(root, null);
+            Check("E1 空来源 -> Unknown/Unknown",
+                nullSource.Result == CheckResult.Unknown
+                && nullSource.Evi == Evidence.Unknown
+                && nullSource.Basis == "模块事实来源不可用");
+
+            var targetFromRoot = new ModuleFact(
+                "dwmapi.dll", Path.Combine(root, "bin", "dwmapi.dll"));
+            var present = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { targetFromRoot })));
+            Check("E1 目标模块来自选中根 -> Present/Verified",
+                present.Result == CheckResult.Present
+                && present.Evi == Evidence.Verified
+                && present.Basis == "来自所选 Steam 根的已知目标模块 1 个");
+
+            var systemOnly = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[]
+                    {
+                        new ModuleFact(
+                            "winmm.dll",
+                            Path.Combine(Path.GetPathRoot(root), "Windows", "System32", "winmm.dll"))
+                    })));
+            Check("E1 仅系统目录同名模块 -> Absent/Verified",
+                systemOnly.Result == CheckResult.Absent
+                && systemOnly.Evi == Evidence.Verified
+                && systemOnly.Basis == "已知目标模块 1 个，均不在所选 Steam 根");
+
+            string siblingRoot = root + "-sibling";
+            var prefixOnly = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[]
+                    {
+                        new ModuleFact(
+                            "dwmapi.dll",
+                            Path.Combine(siblingRoot, "bin", "dwmapi.dll"))
+                    })));
+            Check("E1 严格目录边界：前缀相同但非子目录 -> Absent",
+                prefixOnly.Result == CheckResult.Absent
+                && prefixOnly.Evi == Evidence.Verified);
+
+            var caseVariant = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[]
+                    {
+                        new ModuleFact(
+                            "DWMAPI.DLL",
+                            Path.Combine(root, "BIN", "DWMAPI.DLL"))
+                    })));
+            Check("E1 根内大小写不同仍为 Present",
+                caseVariant.Result == CheckResult.Present
+                && caseVariant.Evi == Evidence.Verified);
+
+            var nonTarget = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { new ModuleFact("unknown.dll", Path.Combine(root, "unknown.dll")) })));
+            Check("E1 仅未登记模块 -> Absent 且不误报",
+                nonTarget.Result == CheckResult.Absent
+                && nonTarget.Evi == Evidence.Verified
+                && nonTarget.Basis == "未发现已知目标模块");
+
+            var empty = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(new ModuleFact[0])));
+            Check("E1 可枚举但无目标模块 -> Absent/Verified",
+                empty.Result == CheckResult.Absent
+                && empty.Evi == Evidence.Verified
+                && empty.Basis == "未发现已知目标模块");
+
+            var allTargets = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[]
+                    {
+                        new ModuleFact("XInput1_4.dll", Path.Combine(root, "XInput1_4.dll")),
+                        new ModuleFact("winmm.dll", Path.Combine(root, "winmm.dll")),
+                        new ModuleFact("OpenSteamTool.dll", Path.Combine(root, "OpenSteamTool.dll")),
+                        new ModuleFact("dwmapi.dll", Path.Combine(root, "bin", "dwmapi.dll"))
+                    })));
+            Check("E1 K1/K2 四个已知目标名均纳入比较",
+                allTargets.Result == CheckResult.Present
+                && allTargets.Evi == Evidence.Verified
+                && allTargets.Basis == "来自所选 Steam 根的已知目标模块 4 个");
+            Check("E1 已知目标名来自 K1/K2 且仅按文件名识别",
+                ModuleFactSource.IsTargetName("XInput1_4.dll")
+                && ModuleFactSource.IsTargetName(@"C:\Steam\bin\dwmapi.dll")
+                && ModuleFactSource.IsTargetName("winmm.dll")
+                && ModuleFactSource.IsTargetName("OpenSteamTool.dll")
+                && !ModuleFactSource.IsTargetName("unknown.dll"));
+
+            var nullModule = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new ModuleFact[] { null })));
+            Check("E1 空模块事实 -> Unknown 而非 Absent",
+                nullModule.Result == CheckResult.Unknown
+                && nullModule.Evi == Evidence.Unknown
+                && nullModule.Basis == "模块事实不可用");
+
+            var missingSource = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { new ModuleFact("dwmapi.dll", null) })));
+            Check("E1 目标模块来源为空 -> Unknown 而非 Absent",
+                missingSource.Result == CheckResult.Unknown
+                && missingSource.Evi == Evidence.Unknown
+                && missingSource.Basis == "目标模块来源不可读");
+
+            var relativeSource = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { new ModuleFact("dwmapi.dll", @"bin\dwmapi.dll") })));
+            Check("E1 目标模块来源非绝对路径 -> Unknown 而非 Absent",
+                relativeSource.Result == CheckResult.Unknown
+                && relativeSource.Evi == Evidence.Unknown
+                && relativeSource.Basis == "目标模块来源不可读");
+
+            string driveRelative = Path.GetPathRoot(root).Substring(0, 2) + @"bin\dwmapi.dll";
+            var driveRelativeSource = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { new ModuleFact("dwmapi.dll", driveRelative) })));
+            Check("E1 盘符相对模块路径 -> Unknown",
+                driveRelativeSource.Result == CheckResult.Unknown
+                && driveRelativeSource.Basis == "目标模块来源不可读");
+
+            var rootRelativeSource = LoadedModuleProbe.ProbeE1(
+                root, new FakeModuleFactSource(ModuleFactResult.Available(
+                    new[] { new ModuleFact("dwmapi.dll", @"\bin\dwmapi.dll") })));
+            Check("E1 根相对模块路径 -> Unknown",
+                rootRelativeSource.Result == CheckResult.Unknown
+                && rootRelativeSource.Basis == "目标模块来源不可读");
+
+            var missingRoot = LoadedModuleProbe.ProbeE1(
+                Path.Combine(fixtures, "c1-missing-root"),
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            Check("E1 根目录不存在 -> Unknown 而非 Absent",
+                missingRoot.Result == CheckResult.Unknown
+                && missingRoot.Basis == "Steam 根目录不存在");
+
+            var fileRoot = LoadedModuleProbe.ProbeE1(
+                Path.Combine(root, "config", "config.vdf"),
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            Check("E1 根路径是文件 -> Unknown 而非 Absent",
+                fileRoot.Result == CheckResult.Unknown
+                && fileRoot.Basis == "Steam 根路径不是目录");
+
+            var relativeRoot = LoadedModuleProbe.ProbeE1(
+                "relative-steam-root",
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            Check("E1 根路径非绝对 -> Unknown 而非 Absent",
+                relativeRoot.Result == CheckResult.Unknown
+                && relativeRoot.Basis == "Steam 根路径不是绝对路径");
+
+            var driveRelativeRoot = LoadedModuleProbe.ProbeE1(
+                Path.GetPathRoot(root).Substring(0, 2) + "steam-root",
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            Check("E1 盘符相对根路径 -> Unknown",
+                driveRelativeRoot.Result == CheckResult.Unknown
+                && driveRelativeRoot.Basis == "Steam 根路径不是绝对路径");
+
+            var rootRelativeRoot = LoadedModuleProbe.ProbeE1(
+                @"\steam-root",
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            Check("E1 根相对根路径 -> Unknown",
+                rootRelativeRoot.Result == CheckResult.Unknown
+                && rootRelativeRoot.Basis == "Steam 根路径不是绝对路径");
+
+            IModuleFactSource uiSimulation = ModuleFactSources.ForUi(true);
+            Check("UI 模拟接线不选 Live 模块来源",
+                uiSimulation != null && !(uiSimulation is LiveModuleFactSource));
+            Check("UI 模拟接线 E1 维持 Unknown/Unknown",
+                LoadedModuleProbe.ProbeE1(root, uiSimulation).Result == CheckResult.Unknown
+                && LoadedModuleProbe.ProbeE1(root, uiSimulation).Evi == Evidence.Unknown);
+
+            IModuleFactSource uiLive = ModuleFactSources.ForUi(false);
+            Check("UI 正常接线使用 Live 模块来源",
+                uiLive is LiveModuleFactSource);
+
+            DiagnosticsRun runnerE1 = DiagnosticsRunner.Run(
+                root, false, ProcessFactSources.Default,
+                new FakeModuleFactSource(ModuleFactResult.Available(new[] { targetFromRoot })));
+            CheckItem runnerE1Item = FindItem(runnerE1.Items, "E1");
+            CheckItem runnerP1Item = FindItem(runnerE1.Items, "P1");
+            Check("Runner 注入模块事实后 E1 生效",
+                runnerE1.Count == 22
+                && runnerE1Item != null
+                && runnerE1Item.Result == CheckResult.Present
+                && runnerE1Item.Evi == Evidence.Verified
+                && runnerP1Item != null
+                && runnerP1Item.Result == CheckResult.Unknown);
+
+            Check("E1 依据不含路径/模块名/PID/用户名/异常",
+                E1BasisSafe(notRunning)
+                && E1BasisSafe(disabled)
+                && E1BasisSafe(simulation)
+                && E1BasisSafe(queryFailed)
+                && E1BasisSafe(throwing)
+                && E1BasisSafe(nullSource)
+                && E1BasisSafe(present)
+                && E1BasisSafe(systemOnly)
+                && E1BasisSafe(prefixOnly)
+                && E1BasisSafe(caseVariant)
+                && E1BasisSafe(nonTarget)
+                && E1BasisSafe(empty)
+                && E1BasisSafe(allTargets)
+                && E1BasisSafe(nullModule)
+                && E1BasisSafe(missingSource)
+                && E1BasisSafe(relativeSource)
+                && E1BasisSafe(driveRelativeSource)
+                && E1BasisSafe(rootRelativeSource)
+                && E1BasisSafe(missingRoot)
+                && E1BasisSafe(fileRoot)
+                && E1BasisSafe(relativeRoot)
+                && E1BasisSafe(driveRelativeRoot)
+                && E1BasisSafe(rootRelativeRoot)
+                && runnerE1Item != null
+                && E1BasisSafe(runnerE1Item));
+        }
+
+        private static bool E1BasisSafe(CheckItem item)
+        {
+            return item.Basis.IndexOf("\\", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("/", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("dwmapi", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("winmm", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("XInput", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("OpenSteam", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("InvalidOperation", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("PID", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("User", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("steam.exe", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
         private static void DirectoryCountProbeChecks()
         {
             string fixtures = FixtureRoot();
@@ -1413,8 +1689,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 12 真实探测 / 10 占位",
-                catalogReal == 12 && catalog.Count - catalogReal == 10);
+            Check("Catalog 13 真实探测 / 9 占位",
+                catalogReal == 13 && catalog.Count - catalogReal == 9);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -1426,9 +1702,9 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 11 项真实定义 / 11 项占位",
-                defaultExecuted == 11 && defaultPlaceholders == 11);
-            Check("Runner default 10 项有确定结果 / P1 未注入 Unknown",
+            Check("Runner default 12 项真实定义 / 10 项占位",
+                defaultExecuted == 12 && defaultPlaceholders == 10);
+            Check("Runner default 10 项有确定结果 / P1/E1 未注入 Unknown",
                 run.Items.Count - defaultUnresolved == 10);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
@@ -1452,7 +1728,7 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 8 项 Unknown（含 P1 未注入）",
+            Check("Runner default 其余 8 项 Unknown（含 P1/E1 未注入）",
                 CountResult(run.Items, CheckResult.Unknown) == 8);
             CheckItem runnerP1 = FindItem(run.Items, "P1");
             Check("Runner default P1 不读取本机进程且 Unknown/Unknown",
@@ -1461,6 +1737,13 @@ namespace SteamToolbox.SelfTest
                 && runnerP1.Evi == Evidence.Unknown
                 && runnerP1.Basis == "未注入进程事实来源"
                 && runnerP1.Basis.IndexOf("StartTime 可读", StringComparison.Ordinal) < 0);
+            CheckItem runnerE1 = FindItem(run.Items, "E1");
+            Check("Runner default E1 未注入且 Unknown/Unknown",
+                runnerE1 != null
+                && runnerE1.Result == CheckResult.Unknown
+                && runnerE1.Evi == Evidence.Unknown
+                && runnerE1.Basis == "未注入模块事实来源"
+                && runnerE1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
             CheckItem runnerC2 = FindItem(run.Items, "C2");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
@@ -1527,11 +1810,11 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 12 项真实定义 / 10 项占位",
-                fullExecuted == 12 && fullPlaceholders == 10);
-            Check("Runner full 11 项有确定结果 / P1 未注入 Unknown",
+            Check("Runner full 13 项真实定义 / 9 项占位",
+                fullExecuted == 13 && fullPlaceholders == 9);
+            Check("Runner full 11 项有确定结果 / P1/E1 未注入 Unknown",
                 full.Items.Count - fullUnresolved == 11);
-            Check("Runner full 11 项 Unknown（含 P1 未注入）",
+            Check("Runner full 11 项 Unknown（含 P1/E1 未注入）",
                 CountResult(full.Items, CheckResult.Unknown) == 11);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
@@ -1545,6 +1828,13 @@ namespace SteamToolbox.SelfTest
                 && fullP1.Result == CheckResult.Unknown
                 && fullP1.Evi == Evidence.Unknown
                 && fullP1.Basis == "未注入进程事实来源");
+            CheckItem fullE1 = FindItem(full.Items, "E1");
+            Check("Runner full E1 未注入且 Unknown/Unknown",
+                fullE1 != null
+                && fullE1.Result == CheckResult.Unknown
+                && fullE1.Evi == Evidence.Unknown
+                && fullE1.Basis == "未注入模块事实来源"
+                && fullE1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             CheckItem fullC2 = FindItem(full.Items, "C2");
             CheckItem fullC3 = FindItem(full.Items, "C3");
             CheckItem fullA3 = FindItem(full.Items, "A3");
@@ -1877,6 +2167,29 @@ namespace SteamToolbox.SelfTest
         private sealed class ThrowingProcessFactSource : IProcessFactSource
         {
             public ProcessFactResult Read()
+            {
+                throw new InvalidOperationException("must not leak");
+            }
+        }
+
+        private sealed class FakeModuleFactSource : IModuleFactSource
+        {
+            private readonly ModuleFactResult _result;
+
+            public FakeModuleFactSource(ModuleFactResult result)
+            {
+                _result = result;
+            }
+
+            public ModuleFactResult Read()
+            {
+                return _result;
+            }
+        }
+
+        private sealed class ThrowingModuleFactSource : IModuleFactSource
+        {
+            public ModuleFactResult Read()
             {
                 throw new InvalidOperationException("must not leak");
             }

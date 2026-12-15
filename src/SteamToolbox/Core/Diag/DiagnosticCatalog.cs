@@ -16,6 +16,7 @@ namespace SteamToolbox.Core.Diag
         C3,
         C4,
         C6,
+        E1,
         S1,
         S2,
         A3
@@ -76,7 +77,7 @@ namespace SteamToolbox.Core.Diag
                 new DiagnosticDefinition("K4", "其它注入器（目录内未登记的 *.dll 偏离基线）", GKernel, false, true, DiagnosticProbeKind.None),
 
                 // D3 加载态
-                new DiagnosticDefinition("E1", "Steam 已加载模块的来源路径", GLoaded, true, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("E1", "Steam 已加载模块的来源路径", GLoaded, true, false, DiagnosticProbeKind.E1),
                 new DiagnosticDefinition("E2", "期望状态 vs 实际加载是否一致", GLoaded, true, false, DiagnosticProbeKind.None),
                 new DiagnosticDefinition("E3", "加载模块的签名/哈希一致性", GLoaded, false, true, DiagnosticProbeKind.None),
 
