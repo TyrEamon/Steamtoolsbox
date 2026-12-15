@@ -22,11 +22,10 @@ namespace SteamToolbox.Core
         public bool DiagnosticsOnStart = true;
         public bool PersistSettings = true;
 
-        // 真实切换需要的外部位置：SteamTools.exe、OST 注入源，以及大小号各自的 SteamID64。
+        // 真实切换需要的三个外部位置：SteamTools.exe、OST 注入源、小号 SteamID64。
         public string SteamToolsExe;
         public string OstSourceRoot;
         public string SmallAccountId;
-        public string BigAccountId;
         public bool StopSteamBeforeSwitch = true;
         public bool LaunchAfterSwitch = true;
 
@@ -76,7 +75,6 @@ namespace SteamToolbox.Core
                         case "steamtoolsexe": s.SteamToolsExe = v; break;
                         case "ostsourceroot": s.OstSourceRoot = v; break;
                         case "smallaccountid": s.SmallAccountId = v; break;
-                        case "bigaccountid": s.BigAccountId = v; break;
                         case "stopsteambeforeswitch": s.StopSteamBeforeSwitch = ParseBool(v, true); break;
                         case "launchafterswitch": s.LaunchAfterSwitch = ParseBool(v, true); break;
                     }
@@ -104,7 +102,6 @@ namespace SteamToolbox.Core
                 sb.AppendLine("steamtoolsexe=" + (SteamToolsExe ?? string.Empty));
                 sb.AppendLine("ostsourceroot=" + (OstSourceRoot ?? string.Empty));
                 sb.AppendLine("smallaccountid=" + (SmallAccountId ?? string.Empty));
-                sb.AppendLine("bigaccountid=" + (BigAccountId ?? string.Empty));
                 sb.AppendLine("stopsteambeforeswitch=" + (StopSteamBeforeSwitch ? "1" : "0"));
                 sb.AppendLine("launchafterswitch=" + (LaunchAfterSwitch ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);

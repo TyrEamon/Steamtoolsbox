@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -503,9 +503,7 @@ namespace SteamToolbox.SelfTest
                 SmallAccountId = smallAccountId,
                 // 自检跑在用户机器上，不能因为本机开着 Steam 就改变断言结果。
                 RunningProbe = () => string.Empty,
-                StopProbe = () => null,
-                // 账号切换属真实环境副作用（改 loginusers.vdf 与注册表），fixture 里一律不动。
-                LoginSelectProbe = (root, id) => null
+                StopProbe = () => null
             };
             return SwitchPresetExecutor.Execute(
                 preset,

@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 using SteamToolbox.Core.Backup;
-using SteamToolbox.Core.Steam;
 using SteamToolbox.Core.Write;
 
 namespace SteamToolbox.Core.Switching
@@ -632,10 +631,6 @@ namespace SteamToolbox.Core.Switching
                 TryAppend(transaction, "config_trace_count", "切换后痕迹 " + traces + " 处");
             }
 
-            // 文件切干净了，Steam 仍会按 loginusers.vdf / AutoLoginUser 登进原来那个号，
-            // 所以账号这一步必须跟在文件之后、启动之前。
-            SelectLoginAccount(preset, steam, real, transaction, notes);
-
             if (real.LaunchAfterSwitch)
             {
                 // 小号要的是 SteamTools.exe，和大号的 steam.exe 不是同一个程序；
@@ -666,53 +661,6 @@ namespace SteamToolbox.Core.Switching
             }
 
             message = notes.Count == 0 ? null : string.Join("；", notes);
-        }
-
-        /// <summary>
-        /// 把 Steam 的自动登录指向本次模式该用的账号：大号 → BigAccountId，
-        /// 小号（ST / OST）→ SmallAccountId。没配 id 时只提示，不改任何文件。
-        /// </summary>
-        private static void SelectLoginAccount(
-            SwitchPreset preset,
-            string steam,
-            SwitchRealOptions real,
-            SwitchRunTransaction transaction,
-            List<string> notes)
-        {
-            bool toBig = preset == SwitchPreset.Main;
-            string target = toBig ? real.BigAccountId : real.SmallAccountId;
-            string which = toBig ? "大号" : "小号";
-
-            if (string.IsNullOrWhiteSpace(target))
-            {
-                notes.Add("没有设置" + which + " SteamID64，Steam 可能仍自动登录原来的账号");
-                TryAppend(transaction, "login_select_skipped", which + " SteamID64 为空");
-                return;
-            }
-
-            string reason;
-            if (real.LoginSelectProbe != null)
-            {
-                reason = real.LoginSelectProbe(steam, target);
-            }
-            else
-            {
-                SteamLoginAccount selected;
-                string selectMessage;
-                bool ok = LoginUsersFile.TrySelect(steam, target, DateTime.UtcNow, out selected, out selectMessage);
-                reason = ok ? null : selectMessage;
-            }
-
-            if (string.IsNullOrEmpty(reason))
-            {
-                notes.Add("Steam 将自动登录" + which + " " + target.Trim());
-                TryAppend(transaction, "login_selected", which + " " + target.Trim());
-            }
-            else
-            {
-                notes.Add("账号没有切成" + which + "：" + reason);
-                TryAppend(transaction, "login_select_failed", reason);
-            }
         }
 
         private static string Steps(PreparedOperation current, int total)        {

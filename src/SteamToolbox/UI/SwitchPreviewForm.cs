@@ -428,28 +428,10 @@ namespace SteamToolbox.UI
                         : "不修改 config.vdf")
                 .Append("\r\n");
             text.Append("· ")
-                .Append(LoginTargetText(preset, realOptions))
-                .Append("\r\n");
-            text.Append("· ")
                 .Append(realOptions.LaunchAfterSwitch
                     ? "完成后启动" + (preset == SwitchPreset.AltSt ? " SteamTools.exe" : " steam.exe")
                     : "完成后不启动任何程序");
             return text.ToString();
-        }
-
-        /// <summary>账号这一步单独讲：文件切干净了，Steam 仍会按旧账号自动登录。</summary>
-        private static string LoginTargetText(SwitchPreset preset, SwitchRealOptions realOptions)
-        {
-            bool toBig = preset == SwitchPreset.Main;
-            string id = toBig ? realOptions.BigAccountId : realOptions.SmallAccountId;
-            string which = toBig ? "大号" : "小号";
-            if (string.IsNullOrWhiteSpace(id))
-            {
-                return "！" + which + " SteamID64 没填：切完 Steam 可能仍自动登录原来的账号"
-                    + "（账号这一步只改 loginusers.vdf 与注册表 AutoLoginUser）";
-            }
-            return "把 Steam 的自动登录改成" + which + " " + id.Trim()
-                + "（改 loginusers.vdf 与注册表 AutoLoginUser）";
         }
 
         private static string BuildHint(
@@ -490,7 +472,6 @@ namespace SteamToolbox.UI
                         + (plan.Preset == SwitchPreset.Main
                             ? "这一步会把当前账号的配置存成「小号快照」。"
                             : "切小号时会直接覆盖 config.vdf。"));
-                text.Append("\r\n自动登录账号：").Append(LoginTargetText(plan.Preset, realOptions));
             }
             return text.ToString();
         }
