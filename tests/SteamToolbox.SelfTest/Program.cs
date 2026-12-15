@@ -11,7 +11,7 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录；
-    /// K1/K2/K3 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// K1/K2/K3/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -42,6 +42,7 @@ namespace SteamToolbox.SelfTest
             KernelFileProbeChecks();
             K2ProbeChecks();
             K3ProbeChecks();
+            DiagnosticsRunnerChecks();
 
             SortedDictionary<string, FixtureEntry> after = null;
             string afterError = null;
@@ -56,12 +57,12 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3 探测前后 fixture 树不变", false, beforeError ?? afterError);
+                Check("K1/K2/K3/Runner 执行前后 fixture 树不变", false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3 探测前后 fixture 树不变", diff == null, diff);
+                Check("K1/K2/K3/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -434,6 +435,173 @@ namespace SteamToolbox.SelfTest
                 && presentWithUnknown.Item.Basis.Contains("目录"));
         }
 
+        private static void DiagnosticsRunnerChecks()
+        {
+            const string expectedOrder =
+                "P1,P2,P3,K1,K2,K3,K4,E1,E2,E3,C1,C2,C3,C4,C5,C6,A1,A2,A3,S1,S2,S3";
+            string root = Path.Combine(FixtureRoot(), "k3-both-absent");
+
+            var catalog = DiagnosticCatalog.Items;
+            int catalogKeys = 0;
+            int catalogReal = 0;
+            var catalogIds = new List<string>();
+            var uniqueIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var definition in catalog)
+            {
+                if (definition.Key) catalogKeys++;
+                if (definition.IsRealProbe) catalogReal++;
+                catalogIds.Add(definition.Id);
+                uniqueIds.Add(definition.Id);
+            }
+
+            Check("Catalog 22 项", catalog.Count == 22);
+            Check("Catalog 9 关键项", catalogKeys == 9);
+            Check("Catalog 3 真实探测 / 19 占位",
+                catalogReal == 3 && catalog.Count - catalogReal == 19);
+            Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
+            Check("Catalog 顺序对齐 STATES",
+                string.Join(",", catalogIds.ToArray()) == expectedOrder);
+
+            var run = DiagnosticsRunner.Run(root, false);
+            int placeholderCount = CountPlaceholders(run.Items);
+            Check("Runner default 22 项", run.Items.Count == 22);
+            Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
+            Check("Runner default 3 真实 / 19 占位",
+                placeholderCount == 19 && run.Items.Count - placeholderCount == 3);
+            Check("Runner default 顺序对齐 STATES",
+                string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
+            bool metadataAligned = true;
+            for (int i = 0; i < catalog.Count; i++)
+            {
+                if (run.Items[i].Id != catalog[i].Id
+                    || run.Items[i].Name != catalog[i].Name
+                    || run.Items[i].Group != catalog[i].Group
+                    || run.Items[i].Key != catalog[i].Key)
+                {
+                    metadataAligned = false;
+                    break;
+                }
+            }
+            Check("Runner 元数据来自 Catalog", metadataAligned);
+            Check("Runner default Expected 全空", AllExpectedNull(run.Items));
+            Check("Runner default 无 N/A", AllApplicable(run.Items));
+            Check("Runner default 保留 K3 配对态",
+                run.K3PairState == K3PairState.BothAbsent);
+            Check("Runner default 全面项 Pending 且注明需全面诊断",
+                FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
+            Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
+            Check("Runner default 其余 15 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 15);
+            Check("Runner default 无期望 -> L3 而非 L1",
+                VerdictEvaluator.Evaluate(run.Items).Level == VerdictLevel.L3);
+
+            var full = DiagnosticsRunner.Run(root, true);
+            Check("Runner full 22 项", full.Items.Count == 22);
+            Check("Runner full 19 占位 Unknown",
+                CountPlaceholders(full.Items) == 19 && AllPlaceholdersUnknown(full.Items));
+            Check("Runner full 全面项 Unknown 且未实现",
+                FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
+            Check("Runner full 无 Pending", NoPending(full.Items));
+            Check("Runner full Expected 全空", AllExpectedNull(full.Items));
+            Check("Runner full 保留 K3 配对态",
+                full.K3PairState == K3PairState.BothAbsent);
+            Check("Runner full 无期望 -> L3 而非 L1",
+                VerdictEvaluator.Evaluate(full.Items).Level == VerdictLevel.L3);
+
+            var first = run.Items[0];
+            first.Result = CheckResult.Present;
+            first.Basis = "mutated";
+            var again = DiagnosticsRunner.Run(root, false);
+            Check("Runner 跨次列表独立", !object.ReferenceEquals(run.Items, again.Items));
+            Check("Runner 跨次项独立",
+                again.Items[0].Result == CheckResult.Unknown
+                && again.Items[0].Basis != "mutated");
+        }
+
+        private static int CountKeys(List<CheckItem> items)
+        {
+            int count = 0;
+            foreach (var item in items) if (item.Key) count++;
+            return count;
+        }
+
+        private static int CountPlaceholders(List<CheckItem> items)
+        {
+            int count = 0;
+            foreach (var item in items)
+            {
+                if (item.Basis.StartsWith("未实现", StringComparison.Ordinal)) count++;
+            }
+            return count;
+        }
+
+        private static int CountResult(List<CheckItem> items, CheckResult result)
+        {
+            int count = 0;
+            foreach (var item in items) if (item.Result == result) count++;
+            return count;
+        }
+
+        private static bool AllPlaceholdersUnknown(List<CheckItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item.Basis.StartsWith("未实现", StringComparison.Ordinal)
+                    && item.Result != CheckResult.Unknown)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool AllExpectedNull(List<CheckItem> items)
+        {
+            foreach (var item in items) if (item.Expected.HasValue) return false;
+            return true;
+        }
+
+        private static bool AllApplicable(List<CheckItem> items)
+        {
+            foreach (var item in items) if (item.App != Applicability.Applicable) return false;
+            return true;
+        }
+
+        private static bool NoPending(List<CheckItem> items)
+        {
+            foreach (var item in items) if (item.Result == CheckResult.Pending) return false;
+            return true;
+        }
+
+        private static bool FullOnlyState(
+            List<CheckItem> items, CheckResult expected, string basisPart)
+        {
+            string[] ids = { "K4", "E3", "C5", "C6" };
+            foreach (string id in ids)
+            {
+                CheckItem item = FindItem(items, id);
+                if (item == null
+                    || item.Result != expected
+                    || item.Basis.IndexOf(basisPart, StringComparison.Ordinal) < 0)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static CheckItem FindItem(List<CheckItem> items, string id)
+        {
+            foreach (var item in items) if (item.Id == id) return item;
+            return null;
+        }
+
+        private static List<string> JoinItemIds(List<CheckItem> items)
+        {
+            var ids = new List<string>();
+            foreach (var item in items) ids.Add(item.Id);
+            return ids;
+        }
+
         private static string FixtureRoot()
         {
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
@@ -598,8 +766,11 @@ namespace SteamToolbox.SelfTest
             var d = AppSettings.DefaultDataRoot();
             Check("数据根非空", !string.IsNullOrWhiteSpace(d));
             Check("数据根为绝对路径", Path.IsPathRooted(d));
-            Check("默认不落在 C 盘用户目录（E 盘存在时）",
-                !Directory.Exists(@"E:\") || d.StartsWith(@"E:\", StringComparison.OrdinalIgnoreCase));
+            Check("默认数据根属于当前用户",
+                d == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteamToolbox"));
+            var settings = new AppSettings();
+            Check("首次使用不假设 Steam 安装盘符", string.IsNullOrEmpty(settings.SteamRoot));
+            Check("默认备份根跟随数据根", settings.ResolvedBackupRoot == Path.Combine(d, "backups"));
         }
 
         private sealed class FixtureEntry

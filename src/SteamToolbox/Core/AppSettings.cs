@@ -7,12 +7,12 @@ using System.Text;
 namespace SteamToolbox.Core
 {
     /// <summary>
-    /// 启动配置指针固定放 %LOCALAPPDATA%，运行数据（data/logs/backups）默认放 E 盘，
-    /// 避免继续占用 C 盘（C 盘当前仅剩约 2.3 GB）。
+    /// 首次使用由用户选择 Steam 根；配置与运行数据默认属于当前 Windows 用户。
+    /// 数据根与备份根可配置，不依赖特定盘符或开发者机器。
     /// </summary>
     public sealed class AppSettings
     {
-        public const string DefaultSteamRoot = @"D:\steam";
+        public const string DefaultSteamRoot = "";
 
         public string SteamRoot = DefaultSteamRoot;
         public string DataRoot = DefaultDataRoot();
@@ -23,11 +23,6 @@ namespace SteamToolbox.Core
 
         public static string DefaultDataRoot()
         {
-            try
-            {
-                if (Directory.Exists(@"E:\")) return @"E:\SteamToolbox";
-            }
-            catch (Exception) { }
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteamToolbox");
         }

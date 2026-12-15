@@ -116,7 +116,7 @@ namespace SteamToolbox.UI.Pages
         {
             var s = _v.Settings;
             _envProfile.Text = _v.ProfileName ?? "（未设置）";
-            _envSteam.Text = s.SteamRoot;
+            _envSteam.Text = string.IsNullOrWhiteSpace(s.SteamRoot) ? "未选择（请在设置中指定）" : s.SteamRoot;
             _envData.Text = s.DataRoot + "  ·  备份 " + s.ResolvedBackupRoot;
 
             var k1 = Find("K1");

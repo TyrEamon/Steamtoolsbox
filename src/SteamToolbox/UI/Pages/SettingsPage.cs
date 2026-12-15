@@ -48,7 +48,22 @@ namespace SteamToolbox.UI.Pages
             _dataRoot.Width = 500;
             _backupRoot.Width = 500;
 
-            AddRow(grid, "Steam 目录", _steamRoot);
+            var steamPath = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var browseSteam = new FlatButton { Text = "选择…", Width = 76 };
+            browseSteam.Click += delegate
+            {
+                using (var dialog = new FolderBrowserDialog
+                {
+                    Description = "选择 Steam 安装目录",
+                    ShowNewFolderButton = false
+                })
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK) _steamRoot.Text = dialog.SelectedPath;
+                }
+            };
+            steamPath.Controls.Add(_steamRoot);
+            steamPath.Controls.Add(browseSteam);
+            AddRow(grid, "Steam 目录", steamPath);
             AddRow(grid, "数据根目录", _dataRoot);
             AddRow(grid, "备份根目录", _backupRoot);
 
@@ -133,7 +148,7 @@ namespace SteamToolbox.UI.Pages
             body.Controls.Add(Line("版本：" + ver));
             body.Controls.Add(Line("构建：GitHub Actions（windows-2025，Release，net48）"));
             body.Controls.Add(Line("W1 边界：只读诊断 + 脱敏日志 + 设置；不注入、不写真实 Steam 目录、不接触令牌。"));
-            body.Controls.Add(Line("说明：单项检查通过不代表账号安全，本工具不承诺任何账号状态。"));
+            body.Controls.Add(Line("说明：诊断仅报告已观测事实及其局限，不预测账号后果。"));
             p.Controls.Add(body);
             return p;
         }

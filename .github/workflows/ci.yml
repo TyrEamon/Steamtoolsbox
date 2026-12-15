@@ -98,6 +98,8 @@ jobs:
           $patterns = @(
             @{ Name='SteamID64';      Regex='\b7656\d{13}\b' },
             @{ Name='JWT';            Regex='eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}' },
+            @{ Name='私钥';           Regex='-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----' },
+            @{ Name='刷新令牌';       Regex='steamRefresh_[A-Za-z0-9_\-]+' },
             @{ Name='Windows 用户目录'; Regex='[A-Za-z]:\\Users\\[A-Za-z0-9._-]+' },
             @{ Name='设备令牌键';      Regex='"(\w{8})1"\s+"eyJ' }
           )
