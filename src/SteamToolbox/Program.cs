@@ -2,6 +2,7 @@ using System;
 using System.Windows.Forms;
 using SteamToolbox.App;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Log;
 using SteamToolbox.UI;
 
 namespace SteamToolbox
@@ -30,6 +31,7 @@ namespace SteamToolbox
                     options = LaunchOptions.Parse(args);
                     settings = options.CreateSettings();
                     LaunchOptions.ValidateDataRoot(settings.SteamRoot, settings.DataRoot);
+                    DiagnosticLog.ValidateLocation(settings.DataRoot, settings.SteamRoot);
                 }
                 catch (Exception ex)
                 {

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
+using SteamToolbox.Core.Log;
 using SteamToolbox.UI.Pages;
 
 namespace SteamToolbox.UI
@@ -183,13 +184,24 @@ namespace SteamToolbox.UI
             _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
             _status.Text = BuildStatusText() + "　·　" + (full ? "全面诊断" : "默认诊断") + "进行中…";
             RefreshAll();
+            string logPath = null;
+            string logError = null;
+            string dataRoot = System.IO.Path.GetDirectoryName(_log.DirectoryPath);
             try
             {
-                DiagnosticsRun run = await Task.Run(() => DiagnosticsRunner.Run(root, full));
+                DiagnosticsRun run = await Task.Run(() =>
+                {
+                    var result = DiagnosticsRunner.Run(root, full);
+                    try { logPath = DiagnosticLog.Write(dataRoot, root, result); }
+                    catch (Exception ex) { logError = ex.GetType().Name; }
+                    return result;
+                });
                 if (IsDisposed || generation != _diagnosticGeneration) return;
                 _view.Items = run.Items;
                 _view.Verdict = VerdictEvaluator.Evaluate(run.Items);
-                _status.Text = BuildStatusText();
+                _view.LatestDiagnosticLog = logPath;
+                _view.DiagnosticLogError = logError;
+                _status.Text = BuildStatusText() + (logError == null ? "　·　诊断日志已记录" : "　·　诊断日志保存失败，请查看操作日志页");
                 RefreshAll();
             }
             catch (Exception ex)

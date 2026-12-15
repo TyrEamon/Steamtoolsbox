@@ -103,7 +103,7 @@ jobs:
             @{ Name='Windows 用户目录'; Regex='[A-Za-z]:\\Users\\[A-Za-z0-9._-]+' },
             @{ Name='设备令牌键';      Regex='"(\w{8})1"\s+"eyJ' }
           )
-          $exts = @('.md','.cs','.csproj','.yml','.yaml','.json','.ps1','.txt','.sln')
+          $exts = @('.md','.cs','.csproj','.yml','.yaml','.json','.ps1','.txt','.sln','.vdf','.toml','.off','.lua')
           $files = Get-ChildItem -Path . -Recurse -File |
                    Where-Object { $exts -contains $_.Extension -and $_.FullName -notmatch '\\(bin|obj|dist|\.git)\\' }
           $hits = @()

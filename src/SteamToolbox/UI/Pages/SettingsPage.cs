@@ -4,6 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Log;
 using SteamToolbox.App;
 
 namespace SteamToolbox.UI.Pages
@@ -115,6 +116,7 @@ namespace SteamToolbox.UI.Pages
             try
             {
                 LaunchOptions.ValidateDataRoot(steamRoot, dataRoot);
+                DiagnosticLog.ValidateLocation(dataRoot, steamRoot);
                 LaunchOptions.ValidateDataRoot(steamRoot, Path.GetDirectoryName(_v.Log.DirectoryPath));
                 if (backupRoot.Length > 0) LaunchOptions.ValidateDataRoot(steamRoot, backupRoot);
             }

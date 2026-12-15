@@ -13,5 +13,7 @@ namespace SteamToolbox.UI
         public VerdictSummary Verdict;
         public string ProfileName;
         public string DiagnosticRoot;
+        public string LatestDiagnosticLog;
+        public string DiagnosticLogError;
     }
 }

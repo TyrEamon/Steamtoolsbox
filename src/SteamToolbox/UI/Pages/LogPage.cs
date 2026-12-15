@@ -14,6 +14,7 @@ namespace SteamToolbox.UI.Pages
     {
         private readonly SessionView _v;
         private readonly ListView _list = new ListView();
+        private readonly Label _logNote = Theme.Sub(string.Empty);
         private static readonly Regex Ts = new Regex("\"ts\":\"([^\"]*)\"", RegexOptions.Compiled);
         private static readonly Regex Ev = new Regex("\"event\":\"([^\"]*)\"", RegexOptions.Compiled);
 
@@ -54,8 +55,8 @@ namespace SteamToolbox.UI.Pages
             root.Controls.Add(_list, 0, 1);
 
             var foot = new Panel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
-            var lbl = Theme.Sub("日志写在数据根下 logs\\oplog.jsonl，写入前统一脱敏；敏感日志不随软件分发、不进仓库。");
-            foot.Controls.Add(lbl);
+            _logNote.MaximumSize = new Size(900, 0);
+            foot.Controls.Add(_logNote);
             root.Controls.Add(foot, 0, 2);
 
             Controls.Add(root);
@@ -63,6 +64,10 @@ namespace SteamToolbox.UI.Pages
 
         public override void RefreshView()
         {
+            _logNote.Text = _v.DiagnosticLogError != null
+                ? "最近诊断结果已保留，但诊断日志保存失败（" + _v.DiagnosticLogError + "）。请检查数据目录权限与剩余空间。"
+                : (_v.LatestDiagnosticLog == null ? "操作记录与脱敏报告存放在数据根的 logs 目录。"
+                    : "最近诊断已记录：" + Path.GetFileName(_v.LatestDiagnosticLog) + "；可通过打开日志目录查看。");
             _list.BeginUpdate();
             _list.Items.Clear();
             var lines = _v.Log.Tail(200);

@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Diag;
+using SteamToolbox.Core.Log;
 using SteamToolbox.Data;
 
 namespace SteamToolbox.SelfTest
@@ -45,6 +47,7 @@ namespace SteamToolbox.SelfTest
             ConfigFileProbeChecks();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
+            DiagnosticLogChecks();
 
             SortedDictionary<string, FixtureEntry> after = null;
             string afterError = null;
@@ -70,6 +73,7 @@ namespace SteamToolbox.SelfTest
             FixtureSnapshotComparatorChecks();
             SettingsDefaults();
             LaunchOptionsChecks.Run(Check);
+            RedactorPathChecks.Run(Check);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("{0} 项断言，{1} 失败", _total, _failures));
@@ -193,7 +197,7 @@ namespace SteamToolbox.SelfTest
             string clean = Redactor.Clean(raw);
 
             Check("SteamID64 被脱敏", !clean.Contains(fakeSteamId) && clean.Contains("<STEAMID64>"));
-            Check("用户目录被脱敏", !clean.Contains("SomeUser") && clean.Contains("%USERPROFILE%"));
+            Check("用户目录被整体脱敏", !clean.Contains("SomeUser") && clean.Contains("<PATH>"));
             Check("单层绝对路径被脱敏", !Redactor.Clean(@"Steam root D:\steam").Contains(@"D:\steam"));
             Check("多层绝对路径被脱敏", !Redactor.Clean(@"Backup E:\SteamToolbox\backups").Contains(@"E:\SteamToolbox"));
             Check("JWT 被脱敏", !clean.Contains(fakeJwt) && clean.Contains("<TOKEN>"));
@@ -261,6 +265,111 @@ namespace SteamToolbox.SelfTest
             Check("慢项完成后仍为 L4", after.Level == VerdictLevel.L4);
             Check("虚构样本含 1 项偏离", after.Deviations == 1);
             Check("虚构样本保留 1 项未知（只读不写探测）", after.UnknownIds.Count == 1);
+        }
+
+        private static void DiagnosticLogChecks()
+        {
+            string fixtures = FixtureRoot();
+            DiagnosticsRun run = DiagnosticsRunner.Run(
+                Path.Combine(fixtures, "c1c4-valid"), false);
+            Check("诊断日志测试运行包含 22 项", run.Count == 22);
+
+            string tempRoot = Path.Combine(
+                Path.GetTempPath(),
+                "SteamToolboxDiagLog-" + Guid.NewGuid().ToString("N"));
+            string steamRoot = Path.Combine(tempRoot, "steam");
+            string dataRoot = Path.Combine(tempRoot, "data");
+            Directory.CreateDirectory(steamRoot);
+            Directory.CreateDirectory(dataRoot);
+            Console.WriteLine("诊断日志验证目录（保留）: " + tempRoot);
+
+            string first = DiagnosticLog.Write(dataRoot, steamRoot, run);
+            string firstFull = Path.GetFullPath(first);
+            string logsPrefix = Path.GetFullPath(Path.Combine(dataRoot, "logs"))
+                + Path.DirectorySeparatorChar;
+            Check("诊断日志位于 dataRoot\\logs 下",
+                firstFull.StartsWith(logsPrefix, StringComparison.OrdinalIgnoreCase));
+            Check("诊断日志文件存在", File.Exists(first));
+            Check("诊断日志文件名为 diag-*.log",
+                Path.GetFileName(first).StartsWith("diag-", StringComparison.Ordinal)
+                && first.EndsWith(".log", StringComparison.OrdinalIgnoreCase));
+
+            string content = File.ReadAllText(first, Encoding.UTF8);
+            Check("诊断日志含范围、时间与结论",
+                content.Contains("诊断范围: 默认诊断")
+                && content.Contains("生成时间:")
+                && content.Contains("项目数: 22")
+                && content.Contains("结论等级:")
+                && content.Contains("结论标题:"));
+            Check("诊断日志含 22 项结果/期望/符合性/证据/Basis",
+                CountOccurrences(content, "  Basis: ") == 22
+                && content.Contains("结果:")
+                && content.Contains("期望:")
+                && content.Contains("符合性:")
+                && content.Contains("证据:"));
+
+            string second = DiagnosticLog.Write(dataRoot, steamRoot, run);
+            Check("唯一日志不覆盖已有文件",
+                !string.Equals(first, second, StringComparison.OrdinalIgnoreCase)
+                && File.Exists(second));
+
+            string inside = Path.Combine(steamRoot, "inside-data");
+            bool insideRejected = false;
+            try
+            {
+                DiagnosticLog.Write(inside, steamRoot, run);
+            }
+            catch (ArgumentException)
+            {
+                insideRejected = true;
+            }
+            Check("dataRoot 位于 Steam 目录内 -> 写前拒绝",
+                insideRejected
+                && !Directory.Exists(inside)
+                && !Directory.Exists(Path.Combine(inside, "logs")));
+
+            bool equalRejected = false;
+            try
+            {
+                DiagnosticLog.Write(steamRoot, steamRoot, run);
+            }
+            catch (ArgumentException)
+            {
+                equalRejected = true;
+            }
+            Check("dataRoot 等于 Steam 目录 -> 写前拒绝", equalRejected);
+
+            bool relativeRejected = false;
+            try
+            {
+                DiagnosticLog.Write("relative-diag-data", steamRoot, run);
+            }
+            catch (ArgumentException)
+            {
+                relativeRejected = true;
+            }
+            Check("dataRoot 非绝对路径 -> 写前拒绝", relativeRejected);
+
+            Check("Steam 目录未新增日志",
+                !Directory.Exists(Path.Combine(steamRoot, "logs")));
+
+            string account = "DiagLogSensitiveAccount";
+            string fakeSteamId = "7656" + "1000000000002";
+            Redactor.AddSensitive(account);
+            run[0].Basis = "login " + account + " id " + fakeSteamId;
+
+            string sensitivePath = DiagnosticLog.Write(dataRoot, steamRoot, run);
+            string sensitiveLog = File.ReadAllText(sensitivePath, Encoding.UTF8);
+            Check("诊断日志账号脱敏",
+                !sensitiveLog.Contains(account) && sensitiveLog.Contains("<REDACTED>"));
+            Check("诊断日志 SteamID64 脱敏",
+                !sensitiveLog.Contains(fakeSteamId) && sensitiveLog.Contains("<STEAMID64>"));
+            Check("诊断日志不含原始 VDF 文本",
+                !sensitiveLog.Contains("AppState") && !sensitiveLog.Contains("appid"));
+            Check("诊断日志不含原始异常内容",
+                !sensitiveLog.Contains("Exception"));
+            Check("诊断日志验证目录保留",
+                Directory.Exists(tempRoot) && File.Exists(first) && File.Exists(sensitivePath));
         }
 
         private static void KernelFileProbeChecks()
@@ -960,6 +1069,19 @@ namespace SteamToolbox.SelfTest
                    && s.IndexOf("一致", StringComparison.Ordinal) < 0
                    && s.IndexOf("正常", StringComparison.Ordinal) < 0
                    && s.IndexOf("干净", StringComparison.Ordinal) < 0;
+        }
+
+        private static int CountOccurrences(string text, string needle)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(needle)) return 0;
+            int count = 0;
+            int index = 0;
+            while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+            {
+                count++;
+                index += needle.Length;
+            }
+            return count;
         }
 
         private static void Check(string name, bool ok)

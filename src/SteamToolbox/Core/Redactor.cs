@@ -12,8 +12,11 @@ namespace SteamToolbox.Core
     {
         private static readonly Regex SteamId64 = new Regex(@"\b7656\d{13}\b", RegexOptions.Compiled);
         private static readonly Regex UserProfile = new Regex(@"[A-Za-z]:\\Users\\[^\\\s""']+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-        // 同时匹配普通 Windows 路径（单反斜杠）与 JSON 转义后的路径（双反斜杠）。
-        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:(?:\\{1,2}[^\\\s""']+)+\\{0,2}", RegexOptions.Compiled);
+        // JSON/双引号内路径可含空格和单引号；先整段替换，避免暴露路径尾部。
+        private static readonly Regex QuotedDrivePath = new Regex(@"(?<="")[A-Za-z]:\\{1,2}[^""\r\n]*(?="")", RegexOptions.Compiled);
+        private static readonly Regex QuotedPathMask = new Regex(@"(?<="")<PATH>[^""\r\n]*(?="")", RegexOptions.Compiled);
+        // 普通文本路径覆盖空格，保守脱敏到行尾或报告/引号分隔符。
+        private static readonly Regex DrivePath = new Regex(@"\b[A-Za-z]:\\{1,2}[^""'\r\n|<>]*", RegexOptions.Compiled);
         private static readonly Regex Jwt = new Regex(@"eyJ[A-Za-z0-9_\-\.]{20,}", RegexOptions.Compiled);
         private static readonly Regex LongBlob = new Regex(@"\b[A-Za-z0-9+/=_\-]{40,}\b", RegexOptions.Compiled);
         private static readonly Regex AccountId = new Regex(@"\bAU[0-9]{6,}\b", RegexOptions.Compiled);
@@ -31,10 +34,12 @@ namespace SteamToolbox.Core
             if (string.IsNullOrEmpty(input)) return input;
 
             string s = input;
+            s = QuotedDrivePath.Replace(s, "<PATH>");
+            s = QuotedPathMask.Replace(s, "<PATH>");
             s = SteamId64.Replace(s, "<STEAMID64>");
             s = Jwt.Replace(s, "<TOKEN>");
-            s = UserProfile.Replace(s, @"%USERPROFILE%");
             s = DrivePath.Replace(s, "<PATH>");
+            s = UserProfile.Replace(s, @"%USERPROFILE%");
             s = AccountId.Replace(s, "<ACCOUNT_ID>");
             s = LongBlob.Replace(s, "<BLOB>");
 
