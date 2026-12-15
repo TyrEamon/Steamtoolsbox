@@ -47,6 +47,8 @@ namespace SteamToolbox.App
             {
                 SteamRoot = SimulationRoot,
                 DataRoot = SimulationDataRoot,
+                // 模拟模式的备份根固定在本次模拟数据根下，绝不继承真实用户设置。
+                BackupRoot = Path.Combine(SimulationDataRoot, "backups"),
                 PersistSettings = false
             };
         }

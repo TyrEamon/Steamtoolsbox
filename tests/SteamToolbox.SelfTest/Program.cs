@@ -18,7 +18,7 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
-    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/C6/S1/S2/S3/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// P1/E1 只使用虚构进程/模块事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
     /// </summary>
     internal static class Program
@@ -59,6 +59,7 @@ namespace SteamToolbox.SelfTest
             DirectoryCountProbeChecks();
             LandingDirectoryProbeChecks();
             StorageSpaceProbeChecks();
+            BackupStagingProbeChecks();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
             DiagnosticLogChecks();
@@ -77,13 +78,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/Runner 执行前后 fixture 树不变",
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/E1/K1/K2/K3/C1/C2/C3/C4/C5/A3/C6/S1/S2/S3/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -317,6 +318,25 @@ namespace SteamToolbox.SelfTest
             Check("SessionView A3 不适用 -> —",
                 view.ResultText(a3NotApplicable) == "—");
 
+            var s3 = It("S3", false, CheckResult.Present, null, Evidence.Verified);
+            view.S3EntryCount = 4;
+            view.S3TotalBytes = 8;
+            Check("SessionView S3 显示条目数与字节", view.ResultText(s3) == "4 条 · 8 B");
+            view.S3TotalBytes = 1024;
+            Check("SessionView S3 显示 KiB", view.ResultText(s3) == "4 条 · 1.0 KiB");
+            view.S3TotalBytes = 1024L * 1024;
+            Check("SessionView S3 显示 MiB", view.ResultText(s3) == "4 条 · 1.0 MiB");
+            view.S3TotalBytes = 1024L * 1024 * 1024;
+            Check("SessionView S3 显示 GiB", view.ResultText(s3) == "4 条 · 1.0 GiB");
+            view.S3EntryCount = 0;
+            view.S3TotalBytes = 0;
+            s3.Result = CheckResult.Absent;
+            Check("SessionView S3 缺失目录明示 0 条 0 B", view.ResultText(s3) == "0 条 · 0 B");
+            s3.Result = CheckResult.Unknown;
+            view.S3EntryCount = null;
+            view.S3TotalBytes = null;
+            Check("SessionView S3 无值回退未知", view.ResultText(s3) == "未知");
+
             Check("SessionView E1 尚无结果 -> 未知",
                 view.LoadedModuleSummary(null) == "未知（尚无加载结果）");
 
@@ -453,6 +473,18 @@ namespace SteamToolbox.SelfTest
                 !sensitiveLog.Contains("AppState") && !sensitiveLog.Contains("appid"));
             Check("诊断日志不含原始异常内容",
                 !sensitiveLog.Contains("Exception"));
+
+            string s3BackupRoot = Path.Combine(FixtureRoot(), "s3-backups");
+            DiagnosticsRun s3Run = DiagnosticsRunner.Run(
+                Path.Combine(FixtureRoot(), "c1c4-valid"), false, s3BackupRoot);
+            string s3LogPath = DiagnosticLog.Write(dataRoot, steamRoot, s3Run);
+            string s3Log = File.ReadAllText(s3LogPath, Encoding.UTF8);
+            Check("S3 诊断日志保留精确数值但不含备份根/文件名",
+                s3Log.Contains("合计 8 字节")
+                && !s3Log.Contains(s3BackupRoot)
+                && !s3Log.Contains("note.txt")
+                && !s3Log.Contains("payload"));
+
             Check("诊断日志验证目录保留",
                 Directory.Exists(tempRoot) && File.Exists(first) && File.Exists(sensitivePath));
         }
@@ -1946,6 +1978,217 @@ namespace SteamToolbox.SelfTest
                 && result.Item.Basis.IndexOf("\\", StringComparison.Ordinal) < 0;
         }
 
+        private static void BackupStagingProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            string steam = Path.Combine(fixtures, "c1c4-valid");
+            string backup = Path.Combine(fixtures, "s3-backups");
+
+            SortedDictionary<string, FixtureEntry> before = CaptureFixtureTree(backup);
+            var present = BackupStagingProbe.ProbeS3(steam, backup);
+            SortedDictionary<string, FixtureEntry> after = CaptureFixtureTree(backup);
+            Check("S3 虚构 fixture 得到已核实 4 条 / 8 字节",
+                present.Item.Result == CheckResult.Present
+                && present.Item.Evi == Evidence.Verified
+                && present.EntryCount == 4
+                && present.TotalBytes == 8);
+            Check("S3 依据保留精确字节且不含文件名/路径",
+                present.Item.Basis == "备份暂存区条目 4 条，合计 8 字节"
+                && S3BasisSafe(present.Item, steam, backup));
+            string diff = CompareFixtureSnapshots(before, after);
+            Check("S3 fixture 探测前后快照不变", diff == null, diff);
+
+            var missing = BackupStagingProbe.ProbeS3(
+                steam, Path.Combine(fixtures, "s3-missing"));
+            Check("S3 备份目录缺失 -> Absent/Verified/0/0",
+                missing.Item.Result == CheckResult.Absent
+                && missing.Item.Evi == Evidence.Verified
+                && missing.EntryCount == 0
+                && missing.TotalBytes == 0);
+            Check("S3 缺失目录明示 0 条 0 字节",
+                missing.Item.Basis == "备份目录不存在，条目 0 条，合计 0 字节"
+                && S3BasisSafe(missing.Item, steam, backup));
+
+            string emptyRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxS3Empty-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(emptyRoot);
+            try
+            {
+                var empty = BackupStagingProbe.ProbeS3(steam, emptyRoot);
+                Check("S3 空备份目录 -> Present/Verified/0/0",
+                    empty.Item.Result == CheckResult.Present
+                    && empty.Item.Evi == Evidence.Verified
+                    && empty.EntryCount == 0
+                    && empty.TotalBytes == 0);
+                Check("S3 空目录依据保留 0 字节",
+                    empty.Item.Basis == "备份暂存区条目 0 条，合计 0 字节"
+                    && S3BasisSafe(empty.Item, steam, emptyRoot));
+            }
+            finally
+            {
+                Directory.Delete(emptyRoot, false);
+            }
+
+            string linkTestRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxS3Link-" + Guid.NewGuid().ToString("N"));
+            string scanRoot = Path.Combine(linkTestRoot, "scan");
+            string targetRoot = Path.Combine(linkTestRoot, "target");
+            string link = Path.Combine(scanRoot, "linked");
+            Directory.CreateDirectory(scanRoot);
+            Directory.CreateDirectory(targetRoot);
+            bool junctionCreated = false;
+            try
+            {
+                junctionCreated = TryCreateJunction(link, targetRoot);
+                if (junctionCreated)
+                {
+                    var linked = BackupStagingProbe.ProbeS3(steam, scanRoot);
+                    Check("S3 备份目录内重解析点 -> Unknown 而非不完整的精确总量",
+                        IsUnknownS3(linked)
+                        && linked.Item.Basis.Contains("重解析点")
+                        && S3BasisSafe(linked.Item, steam, scanRoot));
+                }
+            }
+            finally
+            {
+                if (junctionCreated) Directory.Delete(link, false);
+                Directory.Delete(scanRoot, false);
+                Directory.Delete(targetRoot, false);
+                Directory.Delete(linkTestRoot, false);
+            }
+
+            var fileRoot = BackupStagingProbe.ProbeS3(
+                steam, Path.Combine(backup, "note.txt"));
+            Check("S3 备份根是文件 -> Unknown/Unknown/无值",
+                fileRoot.Item.Result == CheckResult.Unknown
+                && fileRoot.Item.Evi == Evidence.Unknown
+                && !fileRoot.EntryCount.HasValue
+                && !fileRoot.TotalBytes.HasValue);
+            Check("S3 文件根依据说明不是目录且不泄露名称",
+                fileRoot.Item.Basis.Contains("不是目录")
+                && S3BasisSafe(fileRoot.Item, steam, backup));
+
+            var noRoot = BackupStagingProbe.ProbeS3(steam, null);
+            var blankRoot = BackupStagingProbe.ProbeS3(steam, "   ");
+            var relativeRoot = BackupStagingProbe.ProbeS3(steam, "relative-backup");
+            Check("S3 无/空白/相对备份根 -> Unknown/Unknown/无值",
+                IsUnknownS3(noRoot) && IsUnknownS3(blankRoot) && IsUnknownS3(relativeRoot));
+            Check("S3 无备份根依据不伪装成 0",
+                noRoot.Item.Basis == "无法统计备份暂存区：未提供备份根"
+                && blankRoot.Item.Basis == "无法统计备份暂存区：未提供备份根"
+                && relativeRoot.Item.Basis.Contains("完整绝对路径"));
+
+            var sameRoot = BackupStagingProbe.ProbeS3(steam, steam);
+            var insideSteam = BackupStagingProbe.ProbeS3(
+                steam, Path.Combine(steam, "config"));
+            var parentOfSteam = BackupStagingProbe.ProbeS3(steam, fixtures);
+            Check("S3 备份根等于/位于/包含 Steam 根 -> 保守拒绝",
+                IsUnknownS3(sameRoot) && IsUnknownS3(insideSteam) && IsUnknownS3(parentOfSteam));
+            Check("S3 Steam 重叠依据明确且不含路径",
+                sameRoot.Item.Basis.Contains("Steam 根")
+                && S3BasisSafe(sameRoot.Item, steam, backup)
+                && S3BasisSafe(insideSteam.Item, steam, backup)
+                && S3BasisSafe(parentOfSteam.Item, steam, backup));
+
+            var tooMany = BackupStagingProbe.ProbeS3(steam, backup, 2, 64);
+            var tooDeep = BackupStagingProbe.ProbeS3(steam, backup, 100, 1);
+            var badLimit = BackupStagingProbe.ProbeS3(steam, backup, -1, 64);
+            Check("S3 条目/深度/参数上限 -> Unknown 而非 0",
+                IsUnknownS3(tooMany) && IsUnknownS3(tooDeep) && IsUnknownS3(badLimit));
+            Check("S3 限制依据说明上限类型且不含路径",
+                tooMany.Item.Basis.Contains("条目数超过上限")
+                && tooDeep.Item.Basis.Contains("嵌套深度超过上限")
+                && tooMany.Item.Basis.IndexOf("payload", StringComparison.Ordinal) < 0
+                && tooDeep.Item.Basis.IndexOf("snap", StringComparison.Ordinal) < 0);
+
+            long total;
+            Check("S3 大小累加溢出返回失败",
+                !BackupStagingProbe.TryAddSize(long.MaxValue, 1, out total));
+            Check("S3 大小累加边界允许恰好 long.MaxValue",
+                BackupStagingProbe.TryAddSize(long.MaxValue - 1, 1, out total)
+                && total == long.MaxValue);
+            Check("S3 大小累加拒绝负数",
+                !BackupStagingProbe.TryAddSize(0, -1, out total));
+
+            CheckS3UnreadableDirectory(steam, fixtures);
+        }
+
+        private static bool IsUnknownS3(BackupStagingResult result)
+        {
+            return result.Item.Result == CheckResult.Unknown
+                && result.Item.Evi == Evidence.Unknown
+                && !result.EntryCount.HasValue
+                && !result.TotalBytes.HasValue;
+        }
+
+        private static bool S3BasisSafe(CheckItem item, string steam, string backup)
+        {
+            string basis = item.Basis ?? string.Empty;
+            return basis.IndexOf(steam, StringComparison.OrdinalIgnoreCase) < 0
+                && basis.IndexOf(backup, StringComparison.OrdinalIgnoreCase) < 0
+                && basis.IndexOf("payload", StringComparison.Ordinal) < 0
+                && basis.IndexOf("note.txt", StringComparison.Ordinal) < 0
+                && basis.IndexOf("alpha", StringComparison.Ordinal) < 0
+                && basis.IndexOf("snap", StringComparison.Ordinal) < 0
+                && basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
+                && basis.IndexOf("\\", StringComparison.Ordinal) < 0
+                && basis.IndexOf("/", StringComparison.Ordinal) < 0;
+        }
+
+        private static void CheckS3UnreadableDirectory(string steam, string fixtures)
+        {
+            string root = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxS3Acl-" + Guid.NewGuid().ToString("N"));
+            string file = Path.Combine(root, "payload");
+            Directory.CreateDirectory(root);
+            File.WriteAllText(file, "x");
+
+            SecurityIdentifier user = null;
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    user = identity.User;
+                }
+            }
+            catch (SecurityException)
+            {
+            }
+
+            if (user == null)
+            {
+                File.Delete(file);
+                Directory.Delete(root, false);
+                Check("S3 ACL 测试用户可用", false);
+                return;
+            }
+
+            var deny = new FileSystemAccessRule(
+                user, FileSystemRights.ListDirectory, AccessControlType.Deny);
+            try
+            {
+                DirectorySecurity security = Directory.GetAccessControl(root);
+                security.AddAccessRule(deny);
+                Directory.SetAccessControl(root, security);
+
+                var denied = BackupStagingProbe.ProbeS3(steam, root);
+                Check("S3 目录枚举权限拒绝 -> Unknown/Unknown/无值",
+                    IsUnknownS3(denied));
+                Check("S3 权限失败依据不冒充 0 且不含路径/异常",
+                    denied.Item.Basis.Contains("无权限")
+                    && S3BasisSafe(denied.Item, steam, fixtures));
+            }
+            finally
+            {
+                DirectorySecurity restored = Directory.GetAccessControl(root);
+                restored.RemoveAccessRuleSpecific(deny);
+                Directory.SetAccessControl(root, restored);
+                File.Delete(file);
+                Directory.Delete(root, false);
+            }
+        }
+
         private static void VdfParserLimitChecks()
         {
             int limit = ConfigFileProbe.MaxBytes;
@@ -1969,6 +2212,7 @@ namespace SteamToolbox.SelfTest
             const string expectedOrder =
                 "P1,P2,P3,K1,K2,K3,K4,E1,E2,E3,C1,C2,C3,C4,C5,C6,A1,A2,A3,S1,S2,S3";
             string root = Path.Combine(FixtureRoot(), "c1c4-valid");
+            string backupRoot = Path.Combine(FixtureRoot(), "s3-backups");
             CheckItem directS1 = LandingDirectoryProbe.ProbeS1(root);
 
             var catalog = DiagnosticCatalog.Items;
@@ -1986,8 +2230,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 14 真实探测 / 8 占位",
-                catalogReal == 14 && catalog.Count - catalogReal == 8);
+            Check("Catalog 15 真实探测 / 7 占位",
+                catalogReal == 15 && catalog.Count - catalogReal == 7);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -1999,8 +2243,8 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 12 项真实定义 / 10 项占位",
-                defaultExecuted == 12 && defaultPlaceholders == 10);
+            Check("Runner default 13 项真实定义 / 9 项占位",
+                defaultExecuted == 13 && defaultPlaceholders == 9);
             Check("Runner default 10 项有确定结果 / P1/E1 未注入 Unknown",
                 run.Items.Count - defaultUnresolved == 10);
             Check("Runner default 顺序对齐 STATES",
@@ -2051,6 +2295,7 @@ namespace SteamToolbox.SelfTest
             CheckItem runnerA2 = FindItem(run.Items, "A2");
             CheckItem runnerS1 = FindItem(run.Items, "S1");
             CheckItem runnerS2 = FindItem(run.Items, "S2");
+            CheckItem runnerS3 = FindItem(run.Items, "S3");
             Check("Runner default C1/C3/C4/S2 已接入真实探测",
                 runnerC1 != null && runnerC3 != null && runnerC4 != null
                 && runnerS2 != null
@@ -2084,6 +2329,13 @@ namespace SteamToolbox.SelfTest
                 && runnerS1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             Check("Runner default S2 强类型数值为已知非负值",
                 run.S2FreeBytes.HasValue && run.S2FreeBytes.Value >= 0);
+            Check("Runner default 无备份根参数时 S3 保守 Unknown",
+                runnerS3 != null
+                && runnerS3.Result == CheckResult.Unknown
+                && runnerS3.Evi == Evidence.Unknown
+                && runnerS3.Basis == "无法统计备份暂存区：未提供备份根"
+                && !run.S3EntryCount.HasValue
+                && !run.S3TotalBytes.HasValue);
             Check("Runner default C3 强类型计数为 0", run.C3Count == 0);
             DateTimeOffset expectedDefaultA3 = DateTimeOffset.FromUnixTimeSeconds(100);
             Check("Runner default A3 已接入且为历史时间 Present/Verified",
@@ -2115,8 +2367,8 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 14 项真实定义 / 8 项占位",
-                fullExecuted == 14 && fullPlaceholders == 8);
+            Check("Runner full 15 项真实定义 / 7 项占位",
+                fullExecuted == 15 && fullPlaceholders == 7);
             Check("Runner full 12 项有确定结果 / P1/E1 未注入 Unknown",
                 full.Items.Count - fullUnresolved == 12);
             Check("Runner full 10 项 Unknown（含 P1/E1 未注入）",
@@ -2149,6 +2401,7 @@ namespace SteamToolbox.SelfTest
             CheckItem fullC6 = FindItem(full.Items, "C6");
             CheckItem fullS1 = FindItem(full.Items, "S1");
             CheckItem fullS2 = FindItem(full.Items, "S2");
+            CheckItem fullS3 = FindItem(full.Items, "S3");
             Check("Runner full C3/C6/S2 已实际探测",
                 fullC3 != null && fullC6 != null && fullS2 != null
                 && fullC3.Result == CheckResult.Present
@@ -2172,6 +2425,13 @@ namespace SteamToolbox.SelfTest
                 && fullS1.Basis.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0);
             Check("Runner full S2 强类型数值为已知非负值",
                 full.S2FreeBytes.HasValue && full.S2FreeBytes.Value >= 0);
+            Check("Runner full 无备份根参数时 S3 保守 Unknown",
+                fullS3 != null
+                && fullS3.Result == CheckResult.Unknown
+                && fullS3.Evi == Evidence.Unknown
+                && fullS3.Basis == "无法统计备份暂存区：未提供备份根"
+                && !full.S3EntryCount.HasValue
+                && !full.S3TotalBytes.HasValue);
             Check("Runner full C3/C6 强类型计数均为 0",
                 full.C3Count == 0 && full.C6Count == 0);
             Check("Runner full A3 已接入且为历史时间 Present/Verified",
@@ -2206,6 +2466,38 @@ namespace SteamToolbox.SelfTest
                 && c5FullItem.Basis.Contains("有效性未联网验证"));
             Check("Runner full 无期望 -> L3 而非 L1",
                 VerdictEvaluator.Evaluate(full.Items).Level == VerdictLevel.L3);
+
+            var defaultWithBackup = DiagnosticsRunner.Run(root, false, backupRoot);
+            Check("Runner default 显式备份根 -> S3 Present/Verified/4 条/8 字节",
+                FindItem(defaultWithBackup.Items, "S3").Result == CheckResult.Present
+                && FindItem(defaultWithBackup.Items, "S3").Evi == Evidence.Verified
+                && defaultWithBackup.S3EntryCount == 4
+                && defaultWithBackup.S3TotalBytes == 8
+                && FindItem(defaultWithBackup.Items, "S3").Basis
+                    == "备份暂存区条目 4 条，合计 8 字节");
+
+            var fullWithBackup = DiagnosticsRunner.Run(root, true, backupRoot);
+            Check("Runner full 显式备份根 -> S3 Present/Verified/4 条/8 字节",
+                FindItem(fullWithBackup.Items, "S3").Result == CheckResult.Present
+                && FindItem(fullWithBackup.Items, "S3").Evi == Evidence.Verified
+                && fullWithBackup.S3EntryCount == 4
+                && fullWithBackup.S3TotalBytes == 8);
+
+            var settings = new AppSettings
+            {
+                SteamRoot = root,
+                DataRoot = Path.GetTempPath(),
+                BackupRoot = backupRoot
+            };
+            var firstWithSettings = DiagnosticsRunner.Run(
+                settings.SteamRoot, false, settings.ResolvedBackupRoot);
+            settings.BackupRoot = Path.Combine(FixtureRoot(), "s3-missing");
+            var secondWithSettings = DiagnosticsRunner.Run(
+                settings.SteamRoot, false, settings.ResolvedBackupRoot);
+            Check("Runner 每次调用按最新 ResolvedBackupRoot 探测",
+                firstWithSettings.S3EntryCount == 4
+                && secondWithSettings.S3EntryCount == 0
+                && FindItem(secondWithSettings.Items, "S3").Result == CheckResult.Absent);
 
             var first = run.Items[0];
             first.Result = CheckResult.Present;
@@ -2460,6 +2752,13 @@ namespace SteamToolbox.SelfTest
             var settings = new AppSettings();
             Check("首次使用不假设 Steam 安装盘符", string.IsNullOrEmpty(settings.SteamRoot));
             Check("默认备份根跟随数据根", settings.ResolvedBackupRoot == Path.Combine(d, "backups"));
+            var customBackup = new AppSettings
+            {
+                DataRoot = d,
+                BackupRoot = Path.Combine(d, "snapshots")
+            };
+            Check("显式配置备份根优先于默认 backups",
+                customBackup.ResolvedBackupRoot == Path.Combine(d, "snapshots"));
         }
 
         internal sealed class FixtureEntry

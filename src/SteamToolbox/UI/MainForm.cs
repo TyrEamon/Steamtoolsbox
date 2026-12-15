@@ -182,9 +182,13 @@ namespace SteamToolbox.UI
             }
             int generation = ++_diagnosticGeneration;
             string root = _settings.SteamRoot;
+            // 每轮开始时重新解析，确保设置页本轮保存的新备份根立即生效。
+            string backupRoot = _settings.ResolvedBackupRoot;
             _view.DiagnosticRoot = root;
             _view.Items = new List<CheckItem>();
             _view.S2FreeBytes = null;
+            _view.S3EntryCount = null;
+            _view.S3TotalBytes = null;
             _view.A3LatestUtc = null;
             foreach (var definition in DiagnosticCatalog.Items)
             {
@@ -202,7 +206,8 @@ namespace SteamToolbox.UI
             {
                 DiagnosticsRun run = await Task.Run(() =>
                 {
-                    var result = DiagnosticsRunner.Run(root, full, _processFacts, _moduleFacts);
+                    var result = DiagnosticsRunner.Run(
+                        root, full, backupRoot, _processFacts, _moduleFacts);
                     try { logPath = DiagnosticLog.Write(dataRoot, root, result); }
                     catch (Exception ex) { logError = ex.GetType().Name; }
                     return result;
@@ -210,6 +215,8 @@ namespace SteamToolbox.UI
                 if (IsDisposed || generation != _diagnosticGeneration) return;
                 _view.Items = run.Items;
                 _view.S2FreeBytes = run.S2FreeBytes;
+                _view.S3EntryCount = run.S3EntryCount;
+                _view.S3TotalBytes = run.S3TotalBytes;
                 _view.A3LatestUtc = run.A3LatestUtc;
                 _view.Verdict = VerdictEvaluator.Evaluate(run.Items);
                 _view.LatestDiagnosticLog = logPath;
@@ -225,6 +232,8 @@ namespace SteamToolbox.UI
                     item.Result = CheckResult.Unknown;
                     item.Basis = "诊断中断：" + ex.GetType().Name;
                 }
+                _view.S3EntryCount = null;
+                _view.S3TotalBytes = null;
                 _view.A3LatestUtc = null;
                 _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
                 _status.Text = "诊断未完成，请查看详情。";

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace SteamToolbox.Core.Diag
 {
-    /// <summary>一次诊断运行的 22 项结果，并保留 K3 配对态、C3/C6 计数与 S2 空间数值。</summary>
+    /// <summary>一次诊断运行的 22 项结果，并保留 K3 配对态、C3/C6 计数、S2 空间与 S3 暂存数值。</summary>
     public sealed class DiagnosticsRun : List<CheckItem>
     {
         public readonly bool Full;
@@ -18,6 +18,12 @@ namespace SteamToolbox.Core.Diag
         /// <summary>S2 的目标卷可用字节数；null 表示无法确定，0 是有效数值。</summary>
         public long? S2FreeBytes { get; internal set; }
 
+        /// <summary>S3 的备份暂存区条目数；null 表示无法确定，0 是有效数值。</summary>
+        public int? S3EntryCount { get; internal set; }
+
+        /// <summary>S3 的备份暂存区占用字节数；null 表示无法确定，0 是有效数值。</summary>
+        public long? S3TotalBytes { get; internal set; }
+
         /// <summary>A3 的最近历史登录时间（UTC）；null 表示无法确定。</summary>
         public DateTimeOffset? A3LatestUtc { get; internal set; }
 
@@ -28,6 +34,8 @@ namespace SteamToolbox.Core.Diag
             C3Count = null;
             C6Count = null;
             S2FreeBytes = null;
+            S3EntryCount = null;
+            S3TotalBytes = null;
             A3LatestUtc = null;
         }
 
@@ -40,25 +48,50 @@ namespace SteamToolbox.Core.Diag
 
     /// <summary>
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
-    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/S1/S2/A3 默认执行；C5/C6 仅全面诊断执行。其余项只返回明确的占位。
+    /// P1/E1/K1/K2/K3/C1/C2/C3/C4/S1/S2/S3/A3 默认执行；C5/C6 仅全面诊断执行。其余项只返回明确的占位。
     /// 未注入事实来源时使用 Disabled 来源，绝不读取本机进程；只探测调用方传入的根目录，不写日志。
     /// </summary>
     public static class DiagnosticsRunner
     {
         public static DiagnosticsRun Run(string steamRoot, bool full)
         {
-            return Run(steamRoot, full, ProcessFactSources.Default, ModuleFactSources.Default);
+            return RunCore(steamRoot, full, null, ProcessFactSources.Default, ModuleFactSources.Default);
+        }
+
+        public static DiagnosticsRun Run(string steamRoot, bool full, string backupRoot)
+        {
+            return RunCore(steamRoot, full, backupRoot, ProcessFactSources.Default, ModuleFactSources.Default);
         }
 
         public static DiagnosticsRun Run(
             string steamRoot, bool full, IProcessFactSource processFacts)
         {
-            return Run(steamRoot, full, processFacts, ModuleFactSources.Default);
+            return RunCore(steamRoot, full, null, processFacts, ModuleFactSources.Default);
         }
 
         public static DiagnosticsRun Run(
             string steamRoot,
             bool full,
+            IProcessFactSource processFacts,
+            IModuleFactSource moduleFacts)
+        {
+            return RunCore(steamRoot, full, null, processFacts, moduleFacts);
+        }
+
+        public static DiagnosticsRun Run(
+            string steamRoot,
+            bool full,
+            string backupRoot,
+            IProcessFactSource processFacts,
+            IModuleFactSource moduleFacts)
+        {
+            return RunCore(steamRoot, full, backupRoot, processFacts, moduleFacts);
+        }
+
+        private static DiagnosticsRun RunCore(
+            string steamRoot,
+            bool full,
+            string backupRoot,
             IProcessFactSource processFacts,
             IModuleFactSource moduleFacts)
         {
@@ -127,6 +160,14 @@ namespace SteamToolbox.Core.Diag
                         StorageSpaceResult s2 = StorageSpaceProbe.ProbeS2(steamRoot);
                         probe = s2.Item;
                         run.S2FreeBytes = s2.FreeBytes;
+                        break;
+                    }
+                    case DiagnosticProbeKind.S3:
+                    {
+                        BackupStagingResult s3 = BackupStagingProbe.ProbeS3(steamRoot, backupRoot);
+                        probe = s3.Item;
+                        run.S3EntryCount = s3.EntryCount;
+                        run.S3TotalBytes = s3.TotalBytes;
                         break;
                     }
                     case DiagnosticProbeKind.C6:

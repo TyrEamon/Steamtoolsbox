@@ -19,6 +19,9 @@ namespace SteamToolbox.SelfTest
             });
             var settings = options.CreateSettings();
             check("模拟启动只使用显式输入目录", settings.SteamRoot == root && settings.DataRoot == data);
+            check("模拟备份根落在模拟数据根 backups 下",
+                settings.BackupRoot == Path.Combine(data, "backups")
+                && settings.ResolvedBackupRoot == Path.Combine(data, "backups"));
             check("模拟启动不持久化私人设置", !settings.PersistSettings);
             check("缺少模拟数据目录时拒绝启动", Rejects(new[] { "--simulation-root", root }));
             check("重复模拟参数时拒绝启动", Rejects(new[]

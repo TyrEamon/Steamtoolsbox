@@ -20,6 +20,7 @@ namespace SteamToolbox.Core.Diag
         E1,
         S1,
         S2,
+        S3,
         A3
     }
 
@@ -98,7 +99,7 @@ namespace SteamToolbox.Core.Diag
                 // D6 落盘安全
                 new DiagnosticDefinition("S1", "落点目录存在性与可写性", GStorage, false, false, DiagnosticProbeKind.S1),
                 new DiagnosticDefinition("S2", "目标盘剩余空间", GStorage, false, false, DiagnosticProbeKind.S2),
-                new DiagnosticDefinition("S3", "备份暂存区条目数与占用", GStorage, false, false, DiagnosticProbeKind.None)
+                new DiagnosticDefinition("S3", "备份暂存区条目数与占用", GStorage, false, false, DiagnosticProbeKind.S3)
             });
 
         public static IReadOnlyList<DiagnosticDefinition> Items

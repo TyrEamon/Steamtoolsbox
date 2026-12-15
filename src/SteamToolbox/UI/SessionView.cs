@@ -12,6 +12,8 @@ namespace SteamToolbox.UI
         public OpLog Log;
         public List<CheckItem> Items;
         public long? S2FreeBytes;
+        public int? S3EntryCount;
+        public long? S3TotalBytes;
         public DateTimeOffset? A3LatestUtc;
         public VerdictSummary Verdict;
         public string ProfileName;
@@ -31,16 +33,27 @@ namespace SteamToolbox.UI
             if (item.Id == "S2" && item.Result == CheckResult.Present
                 && S2FreeBytes.HasValue)
             {
-                long bytes = S2FreeBytes.Value;
-                if (bytes >= 1024L * 1024 * 1024)
-                    return (bytes / (1024d * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " GiB";
-                if (bytes >= 1024L * 1024)
-                    return (bytes / (1024d * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " MiB";
-                if (bytes >= 1024)
-                    return (bytes / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " KiB";
-                return bytes.ToString(CultureInfo.InvariantCulture) + " B";
+                return FormatByteQuantity(S2FreeBytes.Value);
+            }
+            if (item.Id == "S3"
+                && (item.Result == CheckResult.Present || item.Result == CheckResult.Absent)
+                && S3EntryCount.HasValue && S3TotalBytes.HasValue)
+            {
+                return S3EntryCount.Value.ToString(CultureInfo.InvariantCulture)
+                    + " 条 · " + FormatByteQuantity(S3TotalBytes.Value);
             }
             return CheckItem.ResultText(item.Result);
+        }
+
+        private static string FormatByteQuantity(long bytes)
+        {
+            if (bytes >= 1024L * 1024 * 1024)
+                return (bytes / (1024d * 1024 * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " GiB";
+            if (bytes >= 1024L * 1024)
+                return (bytes / (1024d * 1024)).ToString("0.0", CultureInfo.InvariantCulture) + " MiB";
+            if (bytes >= 1024)
+                return (bytes / 1024d).ToString("0.0", CultureInfo.InvariantCulture) + " KiB";
+            return bytes.ToString(CultureInfo.InvariantCulture) + " B";
         }
 
         /// <summary>
