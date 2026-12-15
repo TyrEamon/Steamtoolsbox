@@ -109,7 +109,7 @@ namespace SteamToolbox.UI.Pages
                     var row = new ListViewItem(new string[]
                     {
                         it.Key ? "★ " + it.Id + "  " + it.Name : "   " + it.Id + "  " + it.Name,
-                        CheckItem.ResultText(it.Result),
+                        it.App == Applicability.NotApplicable ? "—" : CheckItem.ResultText(it.Result),
                         it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—",
                         CheckItem.ConformanceText(it.ConformanceKind),
                         CheckItem.EvidenceText(it.Evi)
@@ -125,7 +125,8 @@ namespace SteamToolbox.UI.Pages
             _list.EndUpdate();
 
             var v = _v.Verdict;
-            if (v != null) _banner.Text = v.Headline + "　·　" + v.CompletenessText + "　（W1 虚构样本）";
+            if (v != null) _banner.Text = v.CompletenessText + "　·　" + v.ConformanceText
+                + "　·　结论：" + v.Headline + "　" + v.NotApplicableText + "　（W1 虚构样本）";
         }
 
         private void ShowDetail()
@@ -138,7 +139,8 @@ namespace SteamToolbox.UI.Pages
                 it.Key ? "[关键项]" : "[普通项]",
                 it.Id + " " + it.Name,
                 it.App == Applicability.NotApplicable ? "不适用" : "适用",
-                it.IsChecked ? "已确定" : "未确定",
+                it.App == Applicability.NotApplicable ? "不适用"
+                    : (it.Result == CheckResult.Pending ? "检测中" : (it.IsChecked ? "已确定" : "未确定")),
                 CheckItem.ConformanceText(it.ConformanceKind),
                 it.Basis);
         }

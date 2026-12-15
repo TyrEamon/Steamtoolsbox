@@ -106,7 +106,14 @@ namespace SteamToolbox.SelfTest
             // 无期望 profile 时不判偏离
             var noExpected = It("K2", true, CheckResult.Present, null, Evidence.Verified);
             Check("缺少期望时不得判为偏离", noExpected.ConformanceKind == Conformance.Undetermined);
-            Check("缺少期望时不得声称一致", VerdictEvaluator.Evaluate(new List<CheckItem> { noExpected }).Level == VerdictLevel.L3);
+            var noExpectedVerdict = VerdictEvaluator.Evaluate(new List<CheckItem> { noExpected });
+            Check("缺少期望时不得声称一致", noExpectedVerdict.Level == VerdictLevel.L3);
+            Check("缺少期望不影响完整性", noExpectedVerdict.KeyChecked == 1 && noExpectedVerdict.KeyPending == 0);
+            Check("缺少期望归入符合性未判定", noExpectedVerdict.ConformanceText.Contains("未能判定"));
+            Check("不适用关键项单独列出", v.NotApplicableText.Contains("E1"));
+            var noEvidence = It("K3", true, CheckResult.Absent, CheckResult.Absent, Evidence.Unknown);
+            Check("关键项无证据不得声称一致",
+                VerdictEvaluator.Evaluate(new List<CheckItem> { noEvidence }).Level == VerdictLevel.L3);
 
             var nonKeyInference = VerdictEvaluator.Evaluate(new List<CheckItem>
             {

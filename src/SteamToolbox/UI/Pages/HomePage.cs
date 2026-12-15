@@ -18,6 +18,8 @@ namespace SteamToolbox.UI.Pages
         private readonly Label _envKernel = Value();
         private readonly Label _verdictHead = new Label();
         private readonly Label _verdictCompleteness = Theme.Sub(string.Empty);
+        private readonly Label _verdictConformance = Theme.Sub(string.Empty);
+        private readonly Label _verdictNotApplicable = Theme.Sub(string.Empty);
         private readonly Label _verdictCounts = Theme.Sub(string.Empty);
         private readonly FlowLayoutPanel _recent = new FlowLayoutPanel();
 
@@ -68,6 +70,8 @@ namespace SteamToolbox.UI.Pages
             _verdictHead.Margin = new Padding(0, 0, 0, 6);
             Body(p).Controls.Add(_verdictHead);
             Body(p).Controls.Add(_verdictCompleteness);
+            Body(p).Controls.Add(_verdictConformance);
+            Body(p).Controls.Add(_verdictNotApplicable);
             Body(p).Controls.Add(_verdictCounts);
 
             var more = new FlatButton { Text = "查看诊断详情", Width = 132, Margin = new Padding(0, 6, 0, 0) };
@@ -116,13 +120,15 @@ namespace SteamToolbox.UI.Pages
             _envData.Text = s.DataRoot + "  ·  备份 " + s.ResolvedBackupRoot;
 
             var k1 = Find("K1");
+            var k2 = Find("K2");
             var k3 = Find("K3");
             string kernel = "未知";
-            if (k1 != null && k3 != null)
+            if (k1 != null && k2 != null && k3 != null)
             {
                 if (k1.Result == CheckResult.Present) kernel = "检测到注入组件在盘（ST 痕迹）";
-                else if (k3.Result == CheckResult.Present) kernel = "检测到 OST 组件在盘";
-                else if (k1.IsChecked && k3.IsChecked) kernel = "未检测到内核痕迹";
+                else if (k2.Result == CheckResult.Present) kernel = "检测到 OST 组件在盘";
+                else if (k3.Result == CheckResult.Present) kernel = "检测到 OST 配置在盘";
+                else if (k1.IsChecked && k2.IsChecked && k3.IsChecked) kernel = "未检测到内核痕迹";
             }
             _envKernel.Text = kernel;
 
@@ -132,6 +138,8 @@ namespace SteamToolbox.UI.Pages
                 _verdictHead.Text = "尚未诊断";
                 _verdictHead.ForeColor = Theme.TextSub;
                 _verdictCompleteness.Text = "运行默认诊断后显示结果。";
+                _verdictConformance.Text = string.Empty;
+                _verdictNotApplicable.Text = string.Empty;
                 _verdictCounts.Text = string.Empty;
             }
             else
@@ -139,8 +147,10 @@ namespace SteamToolbox.UI.Pages
                 _verdictHead.Text = "结论：" + v.Headline;
                 _verdictHead.ForeColor = ColorForLevel(v.Level);
                 _verdictCompleteness.Text = v.CompletenessText;
-                _verdictCounts.Text = string.Format("偏离 {0} 项  ·  未确定 {1} 项  ·  推断证据 {2} 项",
-                    v.Deviations, v.UnknownIds.Count, v.Inferred);
+                _verdictConformance.Text = v.ConformanceText;
+                _verdictNotApplicable.Text = v.NotApplicableText;
+                _verdictCounts.Text = string.Format("偏离 {0} 项  ·  关键项未确定 {1} 项  ·  推断证据 {2} 项",
+                    v.Deviations, v.KeyUnknownIds.Count, v.Inferred);
             }
 
             _recent.Controls.Clear();

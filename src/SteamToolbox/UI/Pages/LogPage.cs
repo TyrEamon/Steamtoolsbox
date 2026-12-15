@@ -111,7 +111,7 @@ namespace SteamToolbox.UI.Pages
                         sb.AppendLine(string.Format("| {0}{1} | {2} | {3} | {4} | {5} | {6} | {7} |",
                             it.Id, it.Key ? "★" : string.Empty,
                             it.Name,
-                            CheckItem.ResultText(it.Result),
+                            it.App == Applicability.NotApplicable ? "—" : CheckItem.ResultText(it.Result),
                             it.Expected.HasValue ? CheckItem.ResultText(it.Expected.Value) : "—",
                             CheckItem.ConformanceText(it.ConformanceKind),
                             CheckItem.EvidenceText(it.Evi),
