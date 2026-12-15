@@ -18,7 +18,8 @@ namespace SteamToolbox.UI.Pages
         private readonly SessionView _v;
 
         private readonly TextBox _appId = new TextBox { Width = 150 };
-        private readonly FlatButton _fetch = new FlatButton { Text = "拉取清单", Width = 110 };
+        private readonly FlatButton _fetch = new FlatButton { Text = "拉取清单（免费）", Width = 180 };
+        private readonly FlatButton _fetchHub = new FlatButton { Text = "Hubcap 取包", Width = 140 };
         private readonly ComboBox _backend = new ComboBox { Width = 250, DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly Label _backendHint = Theme.Sub(string.Empty);
         private readonly TextBox _preview = new TextBox
@@ -45,13 +46,14 @@ namespace SteamToolbox.UI.Pages
             Text = string.Empty
         };
         private readonly Label _result = Theme.Sub(string.Empty);
-        private readonly TextBox _hubKey = new TextBox { Width = 320, UseSystemPasswordChar = true };
+        private readonly TextBox _hubKey = new TextBox { Width = 300, UseSystemPasswordChar = true };
         private readonly FlatButton _saveKey = new FlatButton { Text = "保存密钥", Width = 100 };
         private readonly Label _quota = Theme.Sub(string.Empty);
 
         private string _text = string.Empty;
         private int _fetchedAppId;
         private HubcapPackage _package;
+        private int _hubArmedAppId;
         private bool _armed;
 
         public ManifestPage(SessionView view)
@@ -66,6 +68,7 @@ namespace SteamToolbox.UI.Pages
 
             _result.MaximumSize = new Size(760, 0);
             _fetch.Click += delegate { StartFetch(); };
+            _fetchHub.Click += delegate { StartHubcapFetch(); };
             _write.Click += delegate { OnWrite(); };
             _overwrite.CheckedChanged += delegate { Disarm(); };
             _appId.TextChanged += delegate { Disarm(); };
@@ -93,12 +96,13 @@ namespace SteamToolbox.UI.Pages
                 Padding = new Padding(16, 14, 16, 14),
                 Margin = new Padding(0, 0, 0, 12)
             };
-            rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96f));
+            rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120f));
             rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             var appRow = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card };
             appRow.Controls.Add(_appId);
             appRow.Controls.Add(_fetch);
+            appRow.Controls.Add(_fetchHub);
             rows.Controls.Add(RowLabel("App ID"), 0, 0);
             rows.Controls.Add(appRow, 1, 0);
 
@@ -142,9 +146,10 @@ namespace SteamToolbox.UI.Pages
             stack.Controls.Add(rows);
 
             var tip = Theme.Sub(
-                "取数顺序：填了 Hubcap 密钥就先取它的清单包（lua + 对应版本的 manifest），取不到再退回免费的公开源"
-                + "（maniLuahub、cf-manifest-hub，只有 lua）。全部走系统代理，取过的会缓存在本机。"
-                + "Hubcap 有每日额度限制，别拿它批量刷。工具不会替你拉游戏档案，也不改加载器状态——那些仍由首页的模式切换负责。");
+                "取数顺序：先点「拉取清单」走免费的公开源（maniLuahub、cf-manifest-hub，只有 lua，不花任何额度）。"
+                + "要连对应版本的 manifest 一起要，再单独点「Hubcap 取包」——它每取一次就算一次额度，"
+                + "而且源里没有这个 appid 时也照扣，所以只作补充、不做首选；明确回过 404 的 appid 会记进 hubcap-cache\\miss.txt，再点会先让你确认。"
+                + "全部走系统代理，取过的会缓存。工具不会替你拉游戏档案，也不改加载器状态——那些仍由首页的模式切换负责。");
             tip.MaximumSize = new Size(880, 0);
             stack.Controls.Add(tip);
 
@@ -269,26 +274,33 @@ namespace SteamToolbox.UI.Pages
             _warn.Text = string.Empty;
         }
 
-        private void StartFetch()
+        private bool TryReadAppId(out int appId)
         {
-            string root = _v.Settings == null ? string.Empty : _v.Settings.SteamRoot;
-            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            appId = 0;
+            if (int.TryParse(_appId.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out appId) && appId > 0)
             {
-                _result.ForeColor = Theme.Bad;
-                _result.Text = "还没设置 Steam 目录：先去设置页选一次。";
-                return;
+                return true;
             }
 
-            int appId;
-            if (!int.TryParse(_appId.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out appId) || appId <= 0)
-            {
-                _result.ForeColor = Theme.Bad;
-                _result.Text = "App ID 要填正整数，例如 646570。";
-                return;
-            }
+            _result.ForeColor = Theme.Bad;
+            _result.Text = "App ID 要填正整数，例如 646570。";
+            return false;
+        }
 
+        private bool TryReadSteamRoot(out string root)
+        {
+            root = _v.Settings == null ? string.Empty : _v.Settings.SteamRoot;
+            if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root)) return true;
+
+            _result.ForeColor = Theme.Bad;
+            _result.Text = "还没设置 Steam 目录：先去设置页选一次。";
+            return false;
+        }
+
+        private void ResetFetchState(int appId)
+        {
             Disarm();
-            _fetch.Enabled = false;
+            _hubArmedAppId = 0;
             _result.ForeColor = Theme.TextSub;
             _result.Text = "正在取 " + appId.ToString(CultureInfo.InvariantCulture) + " 的清单…";
             _info.Text = string.Empty;
@@ -296,33 +308,35 @@ namespace SteamToolbox.UI.Pages
             _text = string.Empty;
             _package = null;
             _fetchedAppId = 0;
+        }
 
-            string dataRoot = _v.Settings.DataRoot ?? string.Empty;
-            string cacheDir = Path.Combine(dataRoot, "lua-cache");
-            string hubCache = Path.Combine(dataRoot, "hubcap-cache");
-            string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
+        /// <summary>
+        /// 只走免费源。取不到就往结果里写一句提示，绝不在后台偷偷动用 Hubcap 的额度。
+        /// </summary>
+        private void StartFetch()
+        {
+            string root;
+            int appId;
+            if (!TryReadSteamRoot(out root)) return;
+            if (!TryReadAppId(out appId)) return;
+
+            ResetFetchState(appId);
+            _fetch.Enabled = false;
+            _fetchHub.Enabled = false;
+
+            string cacheDir = Path.Combine(_v.Settings.DataRoot ?? string.Empty, "lua-cache");
             var http = new SystemProxyHttp();
+            bool hasKey = (_v.Settings.HubcapKey ?? string.Empty).Trim().Length > 0;
 
             Task.Run(delegate
             {
-                HubcapFetchResult hub = null;
-                if (key.Length > 0)
-                {
-                    hub = HubcapSource.Fetch(appId, key, hubCache, new SystemProxyZipClient());
-                }
-
-                LuaFetchResult fetched = null;
-                if (hub == null || !hub.Ok)
-                {
-                    fetched = LuaFetcher.Fetch(appId, cacheDir, http, string.Empty);
-                }
-
+                LuaFetchResult fetched = LuaFetcher.Fetch(appId, cacheDir, http, string.Empty);
                 int occurrences;
                 string appInfoMessage;
                 AppInfoPresence presence = AppInfoIndex.Probe(root, appId, out occurrences, out appInfoMessage);
                 try
                 {
-                    BeginInvoke((Action)delegate { OnFetched(hub, fetched, presence, occurrences, appInfoMessage); });
+                    BeginInvoke((Action)delegate { OnFreeFetched(fetched, presence, occurrences, appInfoMessage, hasKey); });
                 }
                 catch (Exception)
                 {
@@ -331,43 +345,71 @@ namespace SteamToolbox.UI.Pages
             });
         }
 
-        private void OnFetched(HubcapFetchResult hub, LuaFetchResult fetched, AppInfoPresence presence, int occurrences, string appInfoMessage)
+        /// <summary>
+        /// Hubcap 取包：一次一个 appid，花 1 次额度。明确 404 过的 appid 要先再确认一次。
+        /// </summary>
+        private void StartHubcapFetch()
         {
-            _fetch.Enabled = true;
+            string root;
+            int appId;
+            if (!TryReadSteamRoot(out root)) return;
+            if (!TryReadAppId(out appId)) return;
 
-            string hubNote = hub == null
-                ? "没填 Hubcap 密钥，只用免费源"
-                : (hub.Ok ? (hub.FromCache ? "Hubcap：用了本地缓存" : "Hubcap：已取到清单包") : "Hubcap：" + hub.Message);
-
-            if (hub != null && hub.Ok && hub.Package != null)
+            string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
+            if (key.Length == 0)
             {
-                LuaScript hubScript;
-                string hubParse;
-                if (!LuaScript.TryParse(hub.Package.LuaText, out hubScript, out hubParse))
-                {
-                    _result.ForeColor = Theme.Bad;
-                    _result.Text = "清单包里的 lua 解析失败：" + hubParse;
-                    return;
-                }
-
-                _package = hub.Package;
-                _text = hub.Package.LuaText;
-                _fetchedAppId = hub.AppId;
-                _preview.Text = NormalizeNewlines(hub.Package.LuaText);
-                _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
-                _result.Text = "取到了。" + hubScript.Summary() + "　" + hubNote;
-                _info.Text = AppInfoLine(presence, occurrences, appInfoMessage) + "\r\n清单包：" + hub.Package.Summary();
+                _result.ForeColor = Theme.Bad;
+                _result.Text = "要用 Hubcap 得先填密钥：在下面那行填好再点「保存密钥」。只要 lua 的话点「拉取清单（免费）」就够。";
                 return;
             }
+
+            string hubCache = Path.Combine(_v.Settings.DataRoot ?? string.Empty, "hubcap-cache");
+            if (HubcapSource.IsKnownMiss(hubCache, appId) && _hubArmedAppId != appId)
+            {
+                _hubArmedAppId = appId;
+                _result.ForeColor = Theme.Undetermined;
+                _result.Text = "上次 Hubcap 回的是 404：它库里没有 " + appId.ToString(CultureInfo.InvariantCulture)
+                               + "（已记在 hubcap-cache\\miss.txt，不会再自动试）。再点一次这个按钮仍然会扣 1 次额度，确定要试就再点一次。";
+                return;
+            }
+
+            ResetFetchState(appId);
+            _fetch.Enabled = false;
+            _fetchHub.Enabled = false;
+
+            Task.Run(delegate
+            {
+                HubcapFetchResult hub = HubcapSource.Fetch(appId, key, hubCache, new SystemProxyZipClient());
+                int occurrences;
+                string appInfoMessage;
+                AppInfoPresence presence = AppInfoIndex.Probe(root, appId, out occurrences, out appInfoMessage);
+                try
+                {
+                    BeginInvoke((Action)delegate { OnHubcapFetched(hub, presence, occurrences, appInfoMessage); });
+                }
+                catch (Exception)
+                {
+                    // 同上。
+                }
+            });
+        }
+
+        private void OnFreeFetched(LuaFetchResult fetched, AppInfoPresence presence, int occurrences, string appInfoMessage, bool hasKey)
+        {
+            _fetch.Enabled = true;
+            _fetchHub.Enabled = true;
 
             if (fetched == null || !fetched.Ok)
             {
                 _result.ForeColor = Theme.Bad;
-                _result.Text = "没取到：" + (fetched == null ? hubNote : fetched.Message);
-                var tried = new System.Collections.Generic.List<string>();
-                tried.Add(hubNote);
-                if (fetched != null) tried.AddRange(fetched.Tried);
-                _info.Text = tried.Count == 0 ? string.Empty : string.Join("　|　", tried.ToArray());
+                _result.Text = "免费源没取到：" + (fetched == null ? "没有结果" : fetched.Message);
+                if (hasKey)
+                {
+                    _result.Text += "　→ 想试试 Hubcap 的话，点「Hubcap 取包」（花 1 次额度）。";
+                }
+                _info.Text = fetched == null || fetched.Tried.Count == 0
+                    ? string.Empty
+                    : string.Join("　|　", fetched.Tried.ToArray());
                 return;
             }
 
@@ -386,9 +428,50 @@ namespace SteamToolbox.UI.Pages
             _preview.Text = NormalizeNewlines(fetched.Text);
 
             _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
-            _result.Text = "取到了。" + script.Summary() + "　" + fetched.Describe() + "　" + hubNote;
+            _result.Text = "取到了（免费源）。" + script.Summary() + "　" + fetched.Describe();
             _info.Text = AppInfoLine(presence, occurrences, appInfoMessage)
-                         + "\r\n没有清单包，只写 lua：Steam 会用库里记录的清单，版本可能不是最新的。";
+                         + "\r\n只有 lua：Steam 会用库里记录的清单，版本可能不是最新的。要配套的清单文件再点「Hubcap 取包」。";
+        }
+
+        private void OnHubcapFetched(HubcapFetchResult hub, AppInfoPresence presence, int occurrences, string appInfoMessage)
+        {
+            _fetch.Enabled = true;
+            _fetchHub.Enabled = true;
+            RefreshQuota();
+
+            if (hub == null)
+            {
+                _result.ForeColor = Theme.Bad;
+                _result.Text = "Hubcap 没有返回结果。";
+                return;
+            }
+
+            if (!hub.Ok)
+            {
+                _result.ForeColor = Theme.Bad;
+                _result.Text = "Hubcap 没取到：" + hub.Message
+                               + (hub.NotFound ? "（已记下，别再为这个 appid 花额度）" : string.Empty);
+                _info.Text = hub.Tried.Count == 0 ? string.Empty : string.Join("　|　", hub.Tried.ToArray());
+                return;
+            }
+
+            LuaScript script;
+            string parseMessage;
+            if (!LuaScript.TryParse(hub.Package.LuaText, out script, out parseMessage))
+            {
+                _result.ForeColor = Theme.Bad;
+                _result.Text = "清单包里的 lua 解析失败：" + parseMessage;
+                return;
+            }
+
+            _package = hub.Package;
+            _text = hub.Package.LuaText;
+            _fetchedAppId = hub.AppId;
+            _preview.Text = NormalizeNewlines(hub.Package.LuaText);
+            _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
+            _result.Text = "取到了（Hubcap）。" + script.Summary() + "　"
+                           + (hub.FromCache ? "用了上次的本地缓存，这次没花额度" : "这次花了 1 次额度");
+            _info.Text = AppInfoLine(presence, occurrences, appInfoMessage) + "\r\n清单包：" + hub.Package.Summary();
         }
 
         private static string AppInfoLine(AppInfoPresence presence, int occurrences, string message)

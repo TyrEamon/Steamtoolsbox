@@ -293,6 +293,30 @@ namespace SteamToolbox.SelfTest
             check("hubcap: 401 提示密钥问题",
                 SystemProxyZipClient.DescribeStatus(401).IndexOf("密钥", StringComparison.Ordinal) >= 0, "-");
             check("hubcap: 429 提示额度", SystemProxyZipClient.DescribeStatus(429).IndexOf("额度", StringComparison.Ordinal) >= 0, "-");
+
+            // ---- 404 记忆：明确没有的 appid 别再白花额度 ----
+            var missHttp = new FakeZipHttp();
+            string missingUrl = HubcapSource.PackageUrl(4001890);
+            missHttp.Fail.Add(missingUrl);
+            missHttp.FailMessage[missingUrl] = SystemProxyZipClient.DescribeStatus(404);
+            HubcapFetchResult missing = HubcapSource.Fetch(4001890, "test-key", hubCache, missHttp);
+            check("hubcap: 404 标成 NotFound", !missing.Ok && missing.NotFound, missing.Message);
+            check("hubcap: 404 记进 miss 清单", HubcapSource.IsKnownMiss(hubCache, 4001890), HubcapSource.MissFile(hubCache));
+            check("hubcap: miss 清单路径在 hubcap-cache 下",
+                HubcapSource.MissFile(hubCache).EndsWith("miss.txt", StringComparison.OrdinalIgnoreCase),
+                HubcapSource.MissFile(hubCache));
+            check("hubcap: miss 记录不误伤别的 appid", !HubcapSource.IsKnownMiss(hubCache, 646570), "-");
+
+            HubcapSource.RecordMiss(hubCache, 646570);
+            check("hubcap: 手动记 miss 生效", HubcapSource.IsKnownMiss(hubCache, 646570), "-");
+            var freshZip = new FakeZipHttp();
+            freshZip.Body[HubcapSource.PackageUrl(646570)] = zip;
+            HubcapFetchResult recovered = HubcapSource.Fetch(646570, "test-key", hubCache, freshZip);
+            check("hubcap: 取到之后清掉 miss 记录",
+                recovered.Ok && !HubcapSource.IsKnownMiss(hubCache, 646570), recovered.Message);
+            check("hubcap: miss.txt 里只剩真 404 的 appid",
+                File.ReadAllText(HubcapSource.MissFile(hubCache)).Trim() == "4001890",
+                File.ReadAllText(HubcapSource.MissFile(hubCache)).Trim().Replace("\r", " ").Replace("\n", " "));
         }
 
         private static byte[] BuildZip(Dictionary<string, byte[]> files)
@@ -358,6 +382,7 @@ namespace SteamToolbox.SelfTest
         {
             public readonly Dictionary<string, byte[]> Body = new Dictionary<string, byte[]>();
             public readonly List<string> Fail = new List<string>();
+            public readonly Dictionary<string, string> FailMessage = new Dictionary<string, string>();
             public string LastBearer = string.Empty;
 
             public bool TryGetZip(string url, string bearer, out byte[] body, out string message)
@@ -367,7 +392,7 @@ namespace SteamToolbox.SelfTest
                 LastBearer = bearer ?? string.Empty;
                 if (Fail.Contains(url))
                 {
-                    message = "测试里指定的失败";
+                    message = FailMessage.ContainsKey(url) ? FailMessage[url] : "测试里指定的失败";
                     return false;
                 }
                 if (Body.TryGetValue(url, out body)) return true;

@@ -114,6 +114,10 @@ namespace SteamToolbox.Core.Manifest
         public int AppId;
         public HubcapPackage Package;
         public bool FromCache;
+
+        /// <summary>源明确回 404：这个 appid 它库里没有。记进 miss 清单，免得再花额度。</summary>
+        public bool NotFound;
+
         public string Message = string.Empty;
         public readonly List<string> Tried = new List<string>();
     }
@@ -186,6 +190,7 @@ namespace SteamToolbox.Core.Manifest
                     result.Ok = true;
                     result.Package = package;
                     SaveCache(cacheDirectory, appId, body);
+                    ClearMiss(cacheDirectory, appId);
                     return result;
                 }
                 result.Tried.Add("返回的内容不是有效清单包：" + openMessage);
@@ -193,6 +198,11 @@ namespace SteamToolbox.Core.Manifest
             else
             {
                 result.Tried.Add(message);
+                if (message.StartsWith("HTTP 404", StringComparison.Ordinal))
+                {
+                    result.NotFound = true;
+                    RecordMiss(cacheDirectory, appId);
+                }
             }
 
             byte[] cached;
@@ -262,6 +272,77 @@ namespace SteamToolbox.Core.Manifest
             usage.Limit = int.Parse(limit.Groups[1].Value, CultureInfo.InvariantCulture);
             if (expires.Success) usage.ExpiresAt = expires.Groups[1].Value;
             return true;
+        }
+
+        /// <summary>源没有的 appid 记在这里，一行一个；下次点取包前先看它，别白扣额度。</summary>
+        public static string MissFile(string cacheDirectory)
+        {
+            return Path.Combine(cacheDirectory, "miss.txt");
+        }
+
+        public static bool IsKnownMiss(string cacheDirectory, int appId)
+        {
+            return ReadMiss(cacheDirectory).Contains(appId);
+        }
+
+        public static void RecordMiss(string cacheDirectory, int appId)
+        {
+            if (string.IsNullOrWhiteSpace(cacheDirectory) || appId <= 0) return;
+            try
+            {
+                HashSet<int> known = ReadMiss(cacheDirectory);
+                if (known.Contains(appId)) return;
+                Directory.CreateDirectory(cacheDirectory);
+                File.AppendAllText(
+                    MissFile(cacheDirectory),
+                    appId.ToString(CultureInfo.InvariantCulture) + Environment.NewLine,
+                    Encoding.UTF8);
+            }
+            catch (Exception)
+            {
+                // 记不下来不影响本次结果。
+            }
+        }
+
+        public static void ClearMiss(string cacheDirectory, int appId)
+        {
+            if (string.IsNullOrWhiteSpace(cacheDirectory) || appId <= 0) return;
+            try
+            {
+                HashSet<int> known = ReadMiss(cacheDirectory);
+                if (!known.Remove(appId)) return;
+                var lines = new List<string>();
+                foreach (int id in known) lines.Add(id.ToString(CultureInfo.InvariantCulture));
+                File.WriteAllLines(MissFile(cacheDirectory), lines.ToArray(), Encoding.UTF8);
+            }
+            catch (Exception)
+            {
+                // 同上。
+            }
+        }
+
+        private static HashSet<int> ReadMiss(string cacheDirectory)
+        {
+            var known = new HashSet<int>();
+            if (string.IsNullOrWhiteSpace(cacheDirectory)) return known;
+            try
+            {
+                string path = MissFile(cacheDirectory);
+                if (!File.Exists(path)) return known;
+                foreach (string line in File.ReadAllLines(path))
+                {
+                    int id;
+                    if (int.TryParse(line.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out id) && id > 0)
+                    {
+                        known.Add(id);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 读不到就当没有。
+            }
+            return known;
         }
 
         private static void SaveCache(string cacheDirectory, int appId, byte[] bytes)
