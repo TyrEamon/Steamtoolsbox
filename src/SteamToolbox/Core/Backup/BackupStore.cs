@@ -217,6 +217,85 @@ namespace SteamToolbox.Core.Backup
                 backupPath, objectName, snapshotId, snapshotDirectory);
         }
 
+        /// <summary>
+        /// 只列出 backupRoot/objectName 下具有本产品 manifest 格式的安全快照 ID。
+        /// 校验清单自身 checksum 和字段，但不在列举阶段读取 payload；损坏的 payload
+        /// 仍可被选择，随后由 VerifyAt 明确拒绝。
+        /// </summary>
+        public static IList<string> ListSnapshots(string backupRoot, string objectName)
+        {
+            ValidateObjectName(objectName);
+            string backupPath = NormalizeDirectory(backupRoot, "备份根");
+            EnsureNoReparseInExistingChain(
+                backupPath, BackupFailureKind.ReparsePoint, "备份根路径包含重解析点");
+
+            FileAttributes rootAttributes;
+            if (!TryGetAttributes(
+                backupPath,
+                BackupFailureKind.InvalidPath,
+                "备份根不可读",
+                out rootAttributes))
+            {
+                return new List<string>();
+            }
+            if ((rootAttributes & FileAttributes.ReparsePoint) != 0)
+                throw Fail(BackupFailureKind.ReparsePoint, "备份根是重解析点");
+            if ((rootAttributes & FileAttributes.Directory) == 0)
+                throw Fail(BackupFailureKind.InvalidPath, "备份根不是目录");
+
+            string objectPath = Path.Combine(backupPath, objectName);
+            EnsureNoReparseInExistingChain(
+                objectPath, BackupFailureKind.ReparsePoint, "备份对象目录包含重解析点");
+            FileAttributes objectAttributes;
+            if (!TryGetAttributes(
+                objectPath,
+                BackupFailureKind.InvalidPath,
+                "备份对象目录不可读",
+                out objectAttributes))
+            {
+                return new List<string>();
+            }
+            if ((objectAttributes & FileAttributes.ReparsePoint) != 0)
+                throw Fail(BackupFailureKind.ReparsePoint, "备份对象目录是重解析点");
+            if ((objectAttributes & FileAttributes.Directory) == 0)
+                throw Fail(BackupFailureKind.InvalidPath, "备份对象路径不是目录");
+
+            string[] directories;
+            try
+            {
+                directories = Directory.GetDirectories(objectPath);
+            }
+            catch (Exception)
+            {
+                throw Fail(BackupFailureKind.InvalidPath, "无法读取备份对象目录");
+            }
+
+            var ids = new List<string>();
+            foreach (string directory in directories)
+            {
+                string id = Path.GetFileName(directory);
+                if (!IsSafeSnapshotId(id))
+                    continue;
+                try
+                {
+                    ReadManifest(backupPath, objectName, id, directory);
+                    ids.Add(id);
+                }
+                catch (BackupException)
+                {
+                    // 目录名安全但内容不是本产品格式，或清单已损坏：不列入可选备份。
+                }
+                catch (Exception)
+                {
+                    // 单个候选不可读不应阻塞其他快照；VerifyAt 仍会再次严格校验。
+                }
+            }
+
+            ids.Sort(StringComparer.Ordinal);
+            ids.Reverse();
+            return ids;
+        }
+
         private static SourceSnapshot ReadSource(string steamPath, string objectName)
         {
             string configPath = Path.Combine(steamPath, "config");
@@ -408,6 +487,46 @@ namespace SteamToolbox.Core.Backup
             string snapshotId,
             string snapshotDirectory)
         {
+            ManifestInfo manifest = ReadManifest(
+                backupRoot, objectName, snapshotId, snapshotDirectory);
+
+            string payloadPath = Path.Combine(
+                snapshotDirectory, PayloadFileName);
+            byte[] payload = ReadRegularFile(
+                payloadPath,
+                MaxSourceBytes,
+                BackupFailureKind.PayloadDamaged,
+                "备份已损坏",
+                FileShare.Read);
+            if (payload.LongLength != manifest.Bytes)
+                throw Fail(BackupFailureKind.PayloadDamaged, "备份已损坏");
+
+            string actualPayloadSha = Sha256(payload);
+            if (!string.Equals(
+                actualPayloadSha, manifest.Sha256, StringComparison.Ordinal))
+            {
+                throw Fail(BackupFailureKind.PayloadDamaged, "备份已损坏");
+            }
+
+            return BackupRef.CreateVerified(
+                backupRoot,
+                objectName,
+                snapshotId,
+                manifest.Bytes,
+                manifest.Sha256,
+                snapshotDirectory);
+        }
+
+        /// <summary>
+        /// 只校验快照目录、清单自身 checksum 与清单字段，不读取 payload。
+        /// 供 VerifyDirectory 和“只列出产品格式快照”的目录列举复用。
+        /// </summary>
+        private static ManifestInfo ReadManifest(
+            string backupRoot,
+            string objectName,
+            string snapshotId,
+            string snapshotDirectory)
+        {
             if (!IsSameOrInside(snapshotDirectory, backupRoot))
                 throw Fail(BackupFailureKind.InvalidPath, "快照目录不在备份根内");
 
@@ -424,8 +543,6 @@ namespace SteamToolbox.Core.Backup
                 snapshotDirectory, ManifestChecksumFileName);
             string manifestPath = Path.Combine(
                 snapshotDirectory, ManifestFileName);
-            string payloadPath = Path.Combine(
-                snapshotDirectory, PayloadFileName);
 
             byte[] checksumBytes = ReadRegularFile(
                 checksumPath,
@@ -464,29 +581,7 @@ namespace SteamToolbox.Core.Backup
             if (manifest.Bytes < 0 || manifest.Bytes > MaxSourceBytes)
                 throw Fail(BackupFailureKind.ManifestInvalid, "manifest 字节数无效");
 
-            byte[] payload = ReadRegularFile(
-                payloadPath,
-                MaxSourceBytes,
-                BackupFailureKind.PayloadDamaged,
-                "备份已损坏",
-                FileShare.Read);
-            if (payload.LongLength != manifest.Bytes)
-                throw Fail(BackupFailureKind.PayloadDamaged, "备份已损坏");
-
-            string actualPayloadSha = Sha256(payload);
-            if (!string.Equals(
-                actualPayloadSha, manifest.Sha256, StringComparison.Ordinal))
-            {
-                throw Fail(BackupFailureKind.PayloadDamaged, "备份已损坏");
-            }
-
-            return BackupRef.CreateVerified(
-                backupRoot,
-                objectName,
-                snapshotId,
-                manifest.Bytes,
-                manifest.Sha256,
-                snapshotDirectory);
+            return manifest;
         }
 
         private static ManifestInfo ParseManifest(byte[] manifestBytes)

@@ -76,6 +76,11 @@ namespace SteamToolbox.SelfTest
                     loginRef,
                     loginBytes,
                     Sha256(loginBytes));
+                CheckSnapshotListing(
+                    backupRoot,
+                    missingBackupRoot,
+                    configRef,
+                    loginRef);
 
                 CheckPayloadTamper(configRef, backupRoot);
                 CheckManifestTruncation(loginRef, backupRoot);
@@ -242,6 +247,83 @@ namespace SteamToolbox.SelfTest
             TryDeleteEmptyDirectory(reportRoot);
         }
 
+        private static void CheckSnapshotListing(
+            string backupRoot,
+            string missingBackupRoot,
+            BackupRef configRef,
+            BackupRef loginRef)
+        {
+            if (configRef == null || loginRef == null) return;
+
+            IList<string> configIds = BackupStore.ListSnapshots(
+                backupRoot, BackupStore.ConfigFileName);
+            IList<string> loginIds = BackupStore.ListSnapshots(
+                backupRoot, BackupStore.LoginUsersFileName);
+            Program.Check(
+                "快照列表只含当前对象的 config.vdf",
+                configIds.Contains(configRef.SnapshotId)
+                && !configIds.Contains(loginRef.SnapshotId));
+            Program.Check(
+                "快照列表只含当前对象的 loginusers.vdf",
+                loginIds.Contains(loginRef.SnapshotId)
+                && !loginIds.Contains(configRef.SnapshotId));
+
+            bool missingEmpty = false;
+            try
+            {
+                IList<string> missing = BackupStore.ListSnapshots(
+                    missingBackupRoot, BackupStore.ConfigFileName);
+                missingEmpty = missing != null && missing.Count == 0;
+            }
+            catch (Exception)
+            {
+            }
+            Program.Check("缺失备份根返回空快照列表", missingEmpty);
+
+            string bogus = Path.Combine(
+                backupRoot,
+                BackupStore.ConfigFileName,
+                "20200101T000000000Z-notaproduct");
+            try
+            {
+                Directory.CreateDirectory(bogus);
+                File.WriteAllText(
+                    Path.Combine(bogus, "report.md"),
+                    "# not a snapshot");
+                IList<string> ids = BackupStore.ListSnapshots(
+                    backupRoot, BackupStore.ConfigFileName);
+                Program.Check(
+                    "任意 Markdown 目录不列入快照",
+                    !ids.Contains(Path.GetFileName(bogus)));
+            }
+            catch (Exception ex)
+            {
+                Program.Check(
+                    "非备份目录列举自检未处理异常",
+                    false,
+                    ex.GetType().Name);
+            }
+            finally
+            {
+                TryDeleteFile(Path.Combine(bogus, "report.md"));
+                TryDeleteEmptyDirectory(bogus);
+            }
+
+            bool invalidObjectRejected = false;
+            try
+            {
+                BackupStore.ListSnapshots(backupRoot, "report.md");
+            }
+            catch (BackupException ex)
+            {
+                invalidObjectRejected = ex.Kind == BackupFailureKind.InvalidObject;
+            }
+            catch (Exception)
+            {
+            }
+            Program.Check("快照列表拒绝不受支持对象", invalidObjectRejected);
+        }
+
         private static void CheckPositive(
             string label,
             string steamRoot,
@@ -406,6 +488,12 @@ namespace SteamToolbox.SelfTest
                     File.Exists(payloadPath)
                     && File.Exists(manifestPath)
                     && File.Exists(checksumPath));
+
+                IList<string> ids = BackupStore.ListSnapshots(
+                    backupRoot, reference.ObjectName);
+                Program.Check(
+                    "损坏 payload 仍作为本产品格式快照列出",
+                    ids.Contains(reference.SnapshotId));
             }
             catch (Exception ex)
             {
@@ -443,6 +531,12 @@ namespace SteamToolbox.SelfTest
                 Program.Check(
                     "manifest 截断不自动修复",
                     File.Exists(manifestPath) && File.Exists(checksumPath));
+
+                IList<string> ids = BackupStore.ListSnapshots(
+                    backupRoot, reference.ObjectName);
+                Program.Check(
+                    "manifest 截断的快照不列入可选列表",
+                    !ids.Contains(reference.SnapshotId));
             }
             catch (Exception ex)
             {

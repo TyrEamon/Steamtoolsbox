@@ -1,14 +1,34 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Backup;
 
 namespace SteamToolbox.UI.Pages
 {
-    /// <summary>备份恢复：W1 只展示设计中的事务流程与安全护栏，所有动作按钮禁用。</summary>
+    /// <summary>
+    /// 备份恢复：阶段一只开放手动“创建配置快照”和“校验备份”。
+    /// 页面不自动读取目录、不自动创建快照；“从备份恢复”始终禁用。
+    /// </summary>
     public sealed class BackupPage : PageBase
     {
         private readonly SessionView _v;
+        private readonly ComboBox _object = new ComboBox();
+        private readonly ComboBox _snapshot = new ComboBox();
+        private readonly Label _source = new Label();
+        private readonly Label _root = new Label();
+        private readonly Label _mode = new Label();
+        private readonly Label _result = new Label();
+        private readonly Label _status = new Label();
+        private readonly FlatButton _create = new FlatButton();
+        private readonly FlatButton _verify = new FlatButton();
+        private readonly FlatButton _refresh = new FlatButton();
+        private readonly FlatButton _restore = new FlatButton();
+        private bool _busy;
+        private int _generation;
 
         public BackupPage(SessionView view)
         {
@@ -23,52 +43,57 @@ namespace SteamToolbox.UI.Pages
                 BackColor = Theme.Bg
             };
             stack.Controls.Add(Theme.Title("备份恢复"));
-            stack.Controls.Add(Theme.Sub("阶段二实现。W1 不创建快照、不写入、不还原任何真实文件。"));
+            stack.Controls.Add(Theme.Sub(
+                "阶段一：仅手动创建/校验单个配置文件快照；从备份恢复暂不可用。"
+                + "页面不会自动执行快照、恢复或其他写入。"));
 
-            stack.Controls.Add(Card("快照（强制）", new[]
+            stack.Controls.Add(OperationCard());
+            stack.Controls.Add(Card("单文件快照范围", new[]
             {
-                "任何写入前先落一份完整、保真的快照（不脱敏、不改字节、保留原始哈希）。",
-                "快照与事务记录分目录存放；事务记录损坏时可从快照侧兜底。",
-                "空间不足、目标文件被占用、快照未提交——任一条件不满足即拒绝继续。"
+                "只接受 config.vdf 与 loginusers.vdf，源对象固定为 Steam 根下的 config 目录。",
+                "创建前显示对象与备份根，并要求点击确认；不会自动创建快照。",
+                "快照包含完整原始字节和 manifest 校验信息；页面只显示元数据，不显示文件原文或 token。",
+                "备份只写入备份根；不修改 Steam 目录，也不删除已有文件。"
             }));
 
-            stack.Controls.Add(Card("恢复事务", new[]
+            stack.Controls.Add(Card("从备份恢复（继续禁用）", new[]
             {
-                "① 预检（源备份哈希校验、目标可写、空间 ≥ 需求量 × 2）→ ② 快照 → ③ 写暂存 → ④ 原子替换 → ⑤ 校验哈希 → ⑥ 提交事务。",
-                "原子替换使用 File.Replace(source: 暂存文件, destination: 目标文件, backupFileName: 原文件备份)。",
-                "失败路径：可回滚 → 自动回滚并标记 rolled_back；回滚失败 → SAFE_HALT 停止一切写入并要求人工介入。",
-                "恢复过程中再次崩溃：重启后提供从 orig 回滚或丢弃事务并保留现场两个选择，默认不自动执行。"
+                "阶段二才开放恢复；本页没有强制继续、跳过校验或从任意目录恢复的入口。",
+                "崩溃后的恢复事务处理仍保持“显式选择”口径：重启后由用户选择回滚或丢弃并保留现场，默认不自动执行。",
+                "脱敏诊断报告不是备份，不能作为恢复来源。"
             }));
 
             stack.Controls.Add(Card("报告与备份的区别", new[]
             {
-                "脱敏诊断报告：给人看、可上传，绝不能作为恢复来源（哈希必然不一致）。",
-                "恢复备份：完整原始字节，只在本地受保护目录内，不出仓库、不上传。"
+                "脱敏诊断报告：给人看、可上传，不含可恢复的原始字节。",
+                "配置快照：只保存在备份根内，可校验；本页不显示文件内容。"
             }));
 
-            var actionRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
-            actionRow.Controls.Add(Disabled("创建快照"));
-            actionRow.Controls.Add(Disabled("从备份恢复"));
-            actionRow.Controls.Add(Disabled("校验备份"));
-            stack.Controls.Add(actionRow);
-
-            var note = Theme.Sub("当前数据根：" + _v.Settings.DataRoot + "　备份根：" + _v.Settings.ResolvedBackupRoot + "（阶段二前不写入）");
-            note.Margin = new Padding(0, 8, 0, 0);
-            stack.Controls.Add(note);
-
             Controls.Add(stack);
+            RefreshView();
         }
 
         public override void RefreshView()
         {
+            UpdatePaths();
+            if (!_busy)
+            {
+                _generation++;
+                ClearSnapshots();
+                _result.Text = "尚未创建或校验。点击上方按钮开始；页面不会自动读取目录。";
+                _result.ForeColor = Theme.TextSub;
+                _status.Text = "等待手动操作；不会自动创建快照。";
+            }
+            UpdateButtonState();
         }
 
-        private static Control Card(string title, string[] lines)
+        private Control OperationCard()
         {
             var p = new Panel
             {
                 Width = 880,
-                Height = 72 + lines.Length * 35,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Theme.Card,
                 Padding = new Padding(16, 14, 16, 14),
                 Margin = new Padding(0, 0, 0, 12),
@@ -76,12 +101,531 @@ namespace SteamToolbox.UI.Pages
             };
             var body = new FlowLayoutPanel
             {
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
                 AutoSize = true,
                 FlowDirection = FlowDirection.TopDown,
-                WrapContents = false
+                WrapContents = false,
+                Width = 840
             };
-            body.Controls.Add(new Label { Text = title, Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
+
+            body.Controls.Add(new Label
+            {
+                Text = "手动操作",
+                Font = Theme.H2,
+                ForeColor = Theme.Text,
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 8)
+            });
+            _mode.Font = Theme.Body;
+            _mode.ForeColor = Theme.TextSub;
+            _mode.AutoSize = true;
+            _mode.MaximumSize = new Size(820, 0);
+            _mode.Margin = new Padding(0, 0, 0, 6);
+            body.Controls.Add(_mode);
+
+            _object.DropDownStyle = ComboBoxStyle.DropDownList;
+            _object.Width = 220;
+            _object.Font = Theme.Body;
+            _object.Items.Add(BackupStore.ConfigFileName);
+            _object.Items.Add(BackupStore.LoginUsersFileName);
+            _object.SelectedIndex = 0;
+            _object.SelectedIndexChanged += delegate
+            {
+                if (_busy) return;
+                _generation++;
+                ClearSnapshots();
+                UpdateSourceText();
+                _result.Text = "对象已切换；请先刷新快照列表，再选择要校验的备份。";
+                _result.ForeColor = Theme.TextSub;
+                UpdateButtonState();
+            };
+
+            var objectRow = Row();
+            objectRow.Controls.Add(InlineLabel("对象："));
+            objectRow.Controls.Add(_object);
+            objectRow.Controls.Add(InlineLabel("源：Steam 根/config"));
+            body.Controls.Add(objectRow);
+
+            _source.Font = Theme.Body;
+            _source.ForeColor = Theme.TextSub;
+            _source.AutoSize = true;
+            _source.MaximumSize = new Size(820, 0);
+            _source.Margin = new Padding(0, 0, 0, 4);
+            body.Controls.Add(_source);
+
+            var rootRow = Row();
+            rootRow.Controls.Add(InlineLabel("备份根："));
+            _root.Font = Theme.Body;
+            _root.ForeColor = Theme.TextSub;
+            _root.AutoSize = true;
+            _root.MaximumSize = new Size(650, 0);
+            _root.Margin = new Padding(0, 2, 0, 2);
+            rootRow.Controls.Add(_root);
+            body.Controls.Add(rootRow);
+
+            var snapshotRow = Row();
+            snapshotRow.Controls.Add(InlineLabel("快照 ID："));
+            _snapshot.DropDownStyle = ComboBoxStyle.DropDownList;
+            _snapshot.Width = 430;
+            _snapshot.Font = Theme.Body;
+            _snapshot.Margin = new Padding(0, 0, 8, 0);
+            _snapshot.SelectedIndexChanged += delegate { UpdateButtonState(); };
+            snapshotRow.Controls.Add(_snapshot);
+            _refresh.Text = "刷新快照列表";
+            _refresh.Width = 120;
+            _refresh.Margin = new Padding(0, 0, 0, 0);
+            _refresh.Click += RefreshClicked;
+            snapshotRow.Controls.Add(_refresh);
+            body.Controls.Add(snapshotRow);
+
+            var actionRow = Row();
+            _create.Text = "创建配置快照（需确认）";
+            _create.Width = 190;
+            _create.Click += CreateClicked;
+            actionRow.Controls.Add(_create);
+
+            _verify.Text = "校验所选备份";
+            _verify.Width = 120;
+            _verify.Click += VerifyClicked;
+            actionRow.Controls.Add(_verify);
+
+            _restore.Text = "从备份恢复（禁用）";
+            _restore.Width = 150;
+            _restore.Enabled = false;
+            _restore.BackColor = Color.FromArgb(0xF0, 0xF1, 0xF3);
+            _restore.ForeColor = Theme.TextSub;
+            actionRow.Controls.Add(_restore);
+            body.Controls.Add(actionRow);
+
+            _result.Font = Theme.Body;
+            _result.ForeColor = Theme.TextSub;
+            _result.AutoSize = true;
+            _result.MaximumSize = new Size(820, 0);
+            _result.Margin = new Padding(0, 10, 0, 4);
+            body.Controls.Add(_result);
+
+            _status.Font = Theme.Body;
+            _status.ForeColor = Theme.TextSub;
+            _status.AutoSize = true;
+            _status.MaximumSize = new Size(820, 0);
+            _status.Margin = new Padding(0, 0, 0, 0);
+            body.Controls.Add(_status);
+
+            p.Controls.Add(body);
+            return p;
+        }
+
+        private void UpdatePaths()
+        {
+            string backupRoot = FixedOrSettingsBackupRoot();
+            _mode.Text = _v.IsSimulation
+                ? "模拟模式：目录由 --simulation-root 与 --simulation-data-root/backups 固定。"
+                : "正常模式：只有点击下方按钮后才读取所选目录。";
+            _root.Text = string.IsNullOrWhiteSpace(backupRoot)
+                ? "未设置"
+                : backupRoot;
+            UpdateSourceText();
+        }
+
+        private void UpdateSourceText()
+        {
+            _source.Text = "源对象：" + SelectedObject()
+                + "（仅创建时读取 Steam 根/config，绝不修改源目录）";
+        }
+
+        private bool TryGetBackupRoot(out string backupRoot, out string error)
+        {
+            backupRoot = FixedOrSettingsBackupRoot();
+            error = null;
+            if (string.IsNullOrWhiteSpace(backupRoot))
+            {
+                error = "备份根未设置；请先在设置中配置备份根。";
+                return false;
+            }
+            return true;
+        }
+
+        private bool TryGetRoots(
+            out string steamRoot, out string backupRoot, out string error)
+        {
+            steamRoot = FixedOrSettingsSteamRoot();
+            backupRoot = FixedOrSettingsBackupRoot();
+            error = null;
+            if (string.IsNullOrWhiteSpace(steamRoot))
+            {
+                error = "Steam 根未设置；请先在设置中选择 Steam 安装目录。";
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(backupRoot))
+            {
+                error = "备份根未设置；请先在设置中配置备份根。";
+                return false;
+            }
+            return true;
+        }
+
+        private string FixedOrSettingsSteamRoot()
+        {
+            if (_v.IsSimulation) return _v.SimulationSteamRoot;
+            return _v.Settings == null ? null : _v.Settings.SteamRoot;
+        }
+
+        private string FixedOrSettingsBackupRoot()
+        {
+            if (_v.IsSimulation) return _v.SimulationBackupRoot;
+            return _v.Settings == null ? null : _v.Settings.ResolvedBackupRoot;
+        }
+
+        private string SelectedObject()
+        {
+            string value = _object.SelectedItem as string;
+            return string.IsNullOrEmpty(value) ? BackupStore.ConfigFileName : value;
+        }
+
+        private async void CreateClicked(object sender, EventArgs e)
+        {
+            if (_busy) return;
+
+            string steamRoot, backupRoot, error;
+            if (!TryGetRoots(out steamRoot, out backupRoot, out error))
+            {
+                ShowInputError(error);
+                return;
+            }
+            string objectName = SelectedObject();
+            if (!BackupStore.IsSupportedObject(objectName))
+            {
+                ShowInputError("对象名不受支持；只能选择 config.vdf 或 loginusers.vdf。");
+                return;
+            }
+
+            string confirm = "即将创建配置快照：\r\n\r\n"
+                + "源对象：" + objectName + "\r\n"
+                + "备份根：" + backupRoot + "\r\n\r\n"
+                + "只会读取源对象并在备份根创建新快照；不会修改 Steam 目录，"
+                + "不会自动执行恢复。\r\n\r\n确认创建？";
+            if (MessageBox.Show(
+                this,
+                confirm,
+                "确认创建配置快照",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                _status.Text = "已取消创建；未读取或写入任何文件。";
+                return;
+            }
+
+            int generation = ++_generation;
+            SetBusy(true, "正在后台创建并校验快照…");
+            try
+            {
+                BackupRef reference = await Task.Run(() =>
+                {
+                    BackupRef created = BackupStore.Take(steamRoot, backupRoot, objectName);
+                    return BackupStore.Verify(created);
+                });
+                if (IsDisposed || generation != _generation) return;
+
+                AddOrSelectSnapshot(reference.SnapshotId);
+                _result.Text = "对象：" + reference.ObjectName + "\r\n"
+                    + "快照 ID：" + reference.SnapshotId + "\r\n"
+                    + "字节数：" + BackupPageText.FormatBytes(reference.PayloadBytes)
+                    + "（" + reference.PayloadBytes.ToString(CultureInfo.InvariantCulture) + " B）\r\n"
+                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）";
+                _result.ForeColor = Theme.Ok;
+                _status.Text = "创建完成；未修改 Steam 目录。";
+                Log("backup.create",
+                    "object", reference.ObjectName,
+                    "snapshotId", reference.SnapshotId,
+                    "bytes", reference.PayloadBytes.ToString(CultureInfo.InvariantCulture),
+                    "result", "verified");
+            }
+            catch (BackupException ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowFailure("创建未完成", ex, "backup.create", objectName, null);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowUnexpected("创建未完成", ex, "backup.create", objectName, null);
+            }
+            finally
+            {
+                if (!IsDisposed) SetBusy(false, null);
+            }
+        }
+
+        private async void VerifyClicked(object sender, EventArgs e)
+        {
+            if (_busy) return;
+
+            string backupRoot, error;
+            if (!TryGetBackupRoot(out backupRoot, out error))
+            {
+                ShowInputError(error);
+                return;
+            }
+            string objectName = SelectedObject();
+            string snapshotId = _snapshot.SelectedItem as string;
+            if (!BackupStore.IsSupportedObject(objectName)
+                || string.IsNullOrEmpty(snapshotId)
+                || _snapshot.Items.IndexOf(snapshotId) < 0)
+            {
+                ShowInputError("请先从当前备份根列出的快照中选择一个对象和快照 ID。");
+                return;
+            }
+
+            SetBusy(true, "正在后台校验所选备份…");
+            try
+            {
+                BackupRef reference = await Task.Run(
+                    () => BackupStore.VerifyAt(backupRoot, objectName, snapshotId));
+                if (IsDisposed) return;
+
+                _result.Text = "对象：" + reference.ObjectName + "\r\n"
+                    + "快照 ID：" + reference.SnapshotId + "\r\n"
+                    + "字节数：" + BackupPageText.FormatBytes(reference.PayloadBytes)
+                    + "（" + reference.PayloadBytes.ToString(CultureInfo.InvariantCulture) + " B）\r\n"
+                    + "校验结果：通过（manifest、payload 字节数与 SHA256 一致）";
+                _result.ForeColor = Theme.Ok;
+                _status.Text = "校验通过；未修改任何文件。";
+                Log("backup.verify",
+                    "object", reference.ObjectName,
+                    "snapshotId", reference.SnapshotId,
+                    "bytes", reference.PayloadBytes.ToString(CultureInfo.InvariantCulture),
+                    "result", "verified");
+            }
+            catch (BackupException ex)
+            {
+                if (IsDisposed) return;
+                ShowFailure("校验拒绝", ex, "backup.verify", objectName, snapshotId);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed) return;
+                ShowUnexpected("校验未完成", ex, "backup.verify", objectName, snapshotId);
+            }
+            finally
+            {
+                if (!IsDisposed) SetBusy(false, null);
+            }
+        }
+
+        private async void RefreshClicked(object sender, EventArgs e)
+        {
+            if (_busy) return;
+
+            string backupRoot, error;
+            if (!TryGetBackupRoot(out backupRoot, out error))
+            {
+                ShowInputError(error);
+                return;
+            }
+            string objectName = SelectedObject();
+            if (!BackupStore.IsSupportedObject(objectName))
+            {
+                ShowInputError("对象名不受支持；只能选择 config.vdf 或 loginusers.vdf。");
+                return;
+            }
+
+            int generation = ++_generation;
+            SetBusy(true, "正在后台列出符合本产品格式的快照…");
+            try
+            {
+                IList<string> ids = await Task.Run(
+                    () => BackupStore.ListSnapshots(backupRoot, objectName));
+                if (IsDisposed || generation != _generation) return;
+
+                _snapshot.Items.Clear();
+                foreach (string id in ids) _snapshot.Items.Add(id);
+                if (_snapshot.Items.Count > 0) _snapshot.SelectedIndex = 0;
+
+                _result.Text = ids.Count == 0
+                    ? "没有找到符合本产品 manifest 格式的快照；Markdown 报告或其他文件不会被当作备份。"
+                    : "已列出 " + ids.Count.ToString(CultureInfo.InvariantCulture)
+                        + " 个快照。选择后可校验；损坏的备份会由校验明确拒绝。";
+                _result.ForeColor = ids.Count == 0 ? Theme.Undetermined : Theme.TextSub;
+                _status.Text = "快照列表已更新；未修改任何文件。";
+                Log("backup.list",
+                    "object", objectName,
+                    "count", ids.Count.ToString(CultureInfo.InvariantCulture),
+                    "result", "ok");
+            }
+            catch (BackupException ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowFailure("无法列出快照", ex, "backup.list", objectName, null);
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || generation != _generation) return;
+                ShowUnexpected("无法列出快照", ex, "backup.list", objectName, null);
+            }
+            finally
+            {
+                if (!IsDisposed) SetBusy(false, null);
+            }
+        }
+
+        private void AddOrSelectSnapshot(string snapshotId)
+        {
+            int index = _snapshot.Items.IndexOf(snapshotId);
+            if (index < 0)
+            {
+                _snapshot.Items.Insert(0, snapshotId);
+                index = 0;
+            }
+            _snapshot.SelectedIndex = index;
+            UpdateButtonState();
+        }
+
+        private void ClearSnapshots()
+        {
+            _snapshot.Items.Clear();
+            _snapshot.SelectedIndex = -1;
+            UpdateButtonState();
+        }
+
+        private void SetBusy(bool busy, string status)
+        {
+            _busy = busy;
+            _object.Enabled = !busy;
+            _snapshot.Enabled = !busy;
+            _refresh.Enabled = !busy;
+            _create.Enabled = !busy;
+            _restore.Enabled = false;
+            _verify.Enabled = !busy && _snapshot.SelectedIndex >= 0;
+            if (status != null) _status.Text = status;
+        }
+
+        private void UpdateButtonState()
+        {
+            _verify.Enabled = !_busy && _snapshot.SelectedIndex >= 0;
+            _restore.Enabled = false;
+        }
+
+        private void ShowInputError(string message)
+        {
+            _result.Text = message;
+            _result.ForeColor = Theme.Bad;
+            _status.Text = "操作未开始。";
+            MessageBox.Show(this, message, "无法执行", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        private void ShowFailure(
+            string title,
+            BackupException ex,
+            string eventName,
+            string objectName,
+            string snapshotId)
+        {
+            string explanation = BackupPageText.Explain(ex.Kind);
+            _result.Text = title + "\r\n" + explanation;
+            _result.ForeColor = Theme.Bad;
+            _status.Text = title + "；没有强制继续入口。";
+            LogFailure(eventName, "rejected", ex.Kind.ToString(), objectName, snapshotId);
+        }
+
+        private void ShowUnexpected(
+            string title,
+            Exception ex,
+            string eventName,
+            string objectName,
+            string snapshotId)
+        {
+            _result.Text = title + "\r\n操作失败；请检查路径、权限和可用空间后重试。";
+            _result.ForeColor = Theme.Bad;
+            _status.Text = title + "；没有自动重试或强制继续。";
+            LogFailure(
+                eventName,
+                "error",
+                ex == null ? "unknown" : ex.GetType().Name,
+                objectName,
+                snapshotId);
+        }
+
+        private void LogFailure(
+            string eventName,
+            string result,
+            string kind,
+            string objectName,
+            string snapshotId)
+        {
+            if (_v.Log == null) return;
+            if (string.IsNullOrEmpty(snapshotId))
+            {
+                _v.Log.Write(eventName,
+                    "object", objectName ?? string.Empty,
+                    "result", result,
+                    "kind", kind);
+            }
+            else
+            {
+                _v.Log.Write(eventName,
+                    "object", objectName ?? string.Empty,
+                    "snapshotId", snapshotId,
+                    "result", result,
+                    "kind", kind);
+            }
+        }
+
+        private void Log(string eventName, params string[] keyValues)
+        {
+            if (_v.Log != null) _v.Log.Write(eventName, keyValues);
+        }
+
+        private static FlowLayoutPanel Row()
+        {
+            return new FlowLayoutPanel
+            {
+                AutoSize = true,
+                WrapContents = false,
+                Margin = new Padding(0, 3, 0, 3)
+            };
+        }
+
+        private static Label InlineLabel(string text)
+        {
+            return new Label
+            {
+                Text = text,
+                Font = Theme.Body,
+                ForeColor = Theme.TextSub,
+                AutoSize = true,
+                Margin = new Padding(0, 5, 6, 0)
+            };
+        }
+
+        private static Control Card(string title, string[] lines)
+        {
+            var p = new Panel
+            {
+                Width = 880,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.Card,
+                Padding = new Padding(16, 14, 16, 14),
+                Margin = new Padding(0, 0, 0, 12),
+                BorderStyle = BorderStyle.FixedSingle
+            };
+            var body = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Width = 840
+            };
+            body.Controls.Add(new Label
+            {
+                Text = title,
+                Font = Theme.H2,
+                ForeColor = Theme.Text,
+                AutoSize = true,
+                Margin = new Padding(0, 0, 0, 8)
+            });
             foreach (var line in lines)
             {
                 body.Controls.Add(new Label
@@ -95,20 +639,7 @@ namespace SteamToolbox.UI.Pages
                 });
             }
             p.Controls.Add(body);
-            p.Tag = body;
             return p;
-        }
-
-        private static FlatButton Disabled(string text)
-        {
-            return new FlatButton
-            {
-                Text = text,
-                Width = 120,
-                Enabled = false,
-                BackColor = Color.FromArgb(0xF0, 0xF1, 0xF3),
-                ForeColor = Theme.TextSub
-            };
         }
     }
 }

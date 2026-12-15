@@ -16,6 +16,7 @@ namespace SteamToolbox.UI.Pages
         private readonly TextBox _steamRoot = new TextBox();
         private readonly TextBox _dataRoot = new TextBox();
         private readonly TextBox _backupRoot = new TextBox();
+        private readonly FlatButton _browseSteam = new FlatButton { Text = "选择…", Width = 76 };
         private readonly NumericUpDown _keep = new NumericUpDown();
         private readonly CheckBox _confirm = new CheckBox();
         private readonly CheckBox _onStart = new CheckBox();
@@ -52,8 +53,7 @@ namespace SteamToolbox.UI.Pages
             _backupRoot.Width = 500;
 
             var steamPath = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-            var browseSteam = new FlatButton { Text = "选择…", Width = 76 };
-            browseSteam.Click += delegate
+            _browseSteam.Click += delegate
             {
                 using (var dialog = new FolderBrowserDialog
                 {
@@ -65,7 +65,7 @@ namespace SteamToolbox.UI.Pages
                 }
             };
             steamPath.Controls.Add(_steamRoot);
-            steamPath.Controls.Add(browseSteam);
+            steamPath.Controls.Add(_browseSteam);
             AddRow(grid, "Steam 目录", steamPath);
             AddRow(grid, "数据根目录", _dataRoot);
             AddRow(grid, "备份根目录", _backupRoot);
@@ -105,6 +105,13 @@ namespace SteamToolbox.UI.Pages
             _keep.Value = Math.Max(_keep.Minimum, Math.Min(_keep.Maximum, s.SnapshotKeep));
             _confirm.Checked = s.ConfirmEveryWrite;
             _onStart.Checked = s.DiagnosticsOnStart;
+
+            // 模拟模式的目录只来自命令行，不能在设置页改写为其他真实目录。
+            bool editable = s.PersistSettings;
+            _steamRoot.ReadOnly = !editable;
+            _dataRoot.ReadOnly = !editable;
+            _backupRoot.ReadOnly = !editable;
+            _browseSteam.Enabled = editable;
         }
 
         private void SaveAll()
@@ -113,6 +120,20 @@ namespace SteamToolbox.UI.Pages
             string steamRoot = _steamRoot.Text.Trim();
             string dataRoot = string.IsNullOrWhiteSpace(_dataRoot.Text) ? AppSettings.DefaultDataRoot() : _dataRoot.Text.Trim();
             string backupRoot = _backupRoot.Text.Trim();
+
+            // 模拟模式只允许使用 --simulation-root 与 --simulation-data-root/backups。
+            if (!s.PersistSettings
+                && (steamRoot != s.SteamRoot
+                    || dataRoot != s.DataRoot
+                    || backupRoot != (s.BackupRoot ?? string.Empty)))
+            {
+                MessageBox.Show(
+                    "模拟目录验证：目录由启动参数固定，不能在设置页修改为其他路径。",
+                    "路径固定", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                RefreshView();
+                return;
+            }
+
             try
             {
                 LaunchOptions.ValidateDataRoot(steamRoot, dataRoot);
@@ -176,7 +197,7 @@ namespace SteamToolbox.UI.Pages
             body.Controls.Add(new Label { Text = "关于", Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
             body.Controls.Add(Line("版本：" + ver));
             body.Controls.Add(Line("构建：GitHub Actions（windows-2025，Release，net48）"));
-            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；未实现项明确标记。备份恢复暂不可用。"));
+            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；备份页可手动创建/校验配置快照，从备份恢复仍未开放。"));
             body.Controls.Add(Line("说明：诊断仅报告已观测事实及其局限，不预测账号后果。"));
             p.Controls.Add(body);
             return p;

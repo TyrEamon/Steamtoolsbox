@@ -42,6 +42,9 @@ namespace SteamToolbox.UI
 
             _view.Settings = settings;
             _view.Log = log;
+            _view.IsSimulation = !settings.PersistSettings;
+            _view.SimulationSteamRoot = settings.SteamRoot;
+            _view.SimulationBackupRoot = settings.ResolvedBackupRoot;
             _view.ProfileName = "未设置";
             _view.Items = new List<CheckItem>();
 
@@ -130,7 +133,7 @@ namespace SteamToolbox.UI
             var asm = Assembly.GetExecutingAssembly();
             var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
             string version = info == null ? asm.GetName().Version.ToString() : info.InformationalVersion.Split('+')[0];
-            return string.Format("v{0}　·　只读诊断　·　期望未设置，未实现项保留未知{1}",
+            return string.Format("v{0}　·　诊断只读　·　备份页手动创建/校验快照　·　期望未设置，未实现项保留未知{1}",
                 version, _settings.PersistSettings ? "" : "　·　模拟目录验证");
         }
 

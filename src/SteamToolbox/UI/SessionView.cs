@@ -5,11 +5,15 @@ using SteamToolbox.Core;
 
 namespace SteamToolbox.UI
 {
-    /// <summary>页面共享的只读视图数据。页面只读，不写真实目录。</summary>
+    /// <summary>页面共享的视图数据。诊断只读；备份页只按用户确认写入备份根。</summary>
     public sealed class SessionView
     {
         public AppSettings Settings;
         public OpLog Log;
+        public bool IsSimulation;
+        // 模拟模式由启动参数固定；备份页不得因设置页的临时修改而改读其他目录。
+        public string SimulationSteamRoot;
+        public string SimulationBackupRoot;
         public List<CheckItem> Items;
         public long? S2FreeBytes;
         public int? S3EntryCount;
