@@ -1,8 +1,10 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
 using SteamToolbox.Core;
+using SteamToolbox.App;
 
 namespace SteamToolbox.UI.Pages
 {
@@ -107,13 +109,37 @@ namespace SteamToolbox.UI.Pages
         private void SaveAll()
         {
             var s = _v.Settings;
-            s.SteamRoot = _steamRoot.Text.Trim();
-            s.DataRoot = string.IsNullOrWhiteSpace(_dataRoot.Text) ? AppSettings.DefaultDataRoot() : _dataRoot.Text.Trim();
-            s.BackupRoot = _backupRoot.Text.Trim();
+            string steamRoot = _steamRoot.Text.Trim();
+            string dataRoot = string.IsNullOrWhiteSpace(_dataRoot.Text) ? AppSettings.DefaultDataRoot() : _dataRoot.Text.Trim();
+            string backupRoot = _backupRoot.Text.Trim();
+            try
+            {
+                LaunchOptions.ValidateDataRoot(steamRoot, dataRoot);
+                LaunchOptions.ValidateDataRoot(steamRoot, Path.GetDirectoryName(_v.Log.DirectoryPath));
+                if (backupRoot.Length > 0) LaunchOptions.ValidateDataRoot(steamRoot, backupRoot);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Redactor.Clean(ex.Message), "路径无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            var pending = new AppSettings
+            {
+                SteamRoot = steamRoot, DataRoot = dataRoot, BackupRoot = backupRoot,
+                SnapshotKeep = (int)_keep.Value, ConfirmEveryWrite = _confirm.Checked,
+                DiagnosticsOnStart = _onStart.Checked, PersistSettings = s.PersistSettings
+            };
+            if (!pending.Save())
+            {
+                MessageBox.Show("设置保存失败，请检查配置目录权限。", "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            s.SteamRoot = steamRoot;
+            s.DataRoot = dataRoot;
+            s.BackupRoot = backupRoot;
             s.SnapshotKeep = (int)_keep.Value;
             s.ConfirmEveryWrite = _confirm.Checked;
             s.DiagnosticsOnStart = _onStart.Checked;
-            s.Save();
 
             _v.Log.Write("settings.save",
                 "steamRoot", s.SteamRoot,
@@ -121,7 +147,8 @@ namespace SteamToolbox.UI.Pages
                 "backupRoot", s.ResolvedBackupRoot,
                 "confirmEveryWrite", s.ConfirmEveryWrite ? "1" : "0");
 
-            MessageBox.Show("已保存。数据根变更需重启生效。", "设置",
+            MessageBox.Show(s.PersistSettings ? "已保存。数据根变更需重启生效。"
+                : "模拟目录验证：设置仅在本次进程中生效，不保存到私人配置。", "设置",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             RefreshView();
         }
@@ -147,7 +174,7 @@ namespace SteamToolbox.UI.Pages
             body.Controls.Add(new Label { Text = "关于", Font = Theme.H2, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
             body.Controls.Add(Line("版本：" + ver));
             body.Controls.Add(Line("构建：GitHub Actions（windows-2025，Release，net48）"));
-            body.Controls.Add(Line("W1 边界：只读诊断 + 脱敏日志 + 设置；不注入、不写真实 Steam 目录、不接触令牌。"));
+            body.Controls.Add(Line("当前功能：只读诊断与脱敏报告；未实现项明确标记。备份恢复暂不可用。"));
             body.Controls.Add(Line("说明：诊断仅报告已观测事实及其局限，不预测账号后果。"));
             p.Controls.Add(body);
             return p;

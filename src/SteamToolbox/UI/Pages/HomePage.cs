@@ -41,7 +41,7 @@ namespace SteamToolbox.UI.Pages
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
             stack.Controls.Add(Theme.Title("首页"));
-            stack.Controls.Add(Theme.Sub("只读预览：W1 的检查结果由虚构样本驱动，未读取真实 Steam 目录。"));
+            stack.Controls.Add(Theme.Sub("只读诊断：结果来自所选目录；未实现、检测失败与未判定项会明确列出。"));
 
             stack.Controls.Add(EnvCard());
             stack.Controls.Add(VerdictCard());
@@ -55,8 +55,8 @@ namespace SteamToolbox.UI.Pages
         {
             var p = Card("当前环境");
             AddField(p, "期望 profile", _envProfile);
-            AddField(p, "Steam 目录", _envSteam);
-            AddField(p, "数据 / 备份根", _envData);
+            AddField(p, "当前账号", _envSteam);
+            AddField(p, "加载状态", _envData);
             AddField(p, "内核状态", _envKernel);
             return p;
         }
@@ -116,8 +116,8 @@ namespace SteamToolbox.UI.Pages
         {
             var s = _v.Settings;
             _envProfile.Text = _v.ProfileName ?? "（未设置）";
-            _envSteam.Text = string.IsNullOrWhiteSpace(s.SteamRoot) ? "未选择（请在设置中指定）" : s.SteamRoot;
-            _envData.Text = s.DataRoot + "  ·  备份 " + s.ResolvedBackupRoot;
+            _envSteam.Text = "当前身份未知（身份探测尚未接入）";
+            _envData.Text = "未知（加载态探测尚未接入）";
 
             var k1 = Find("K1");
             var k2 = Find("K2");
@@ -128,7 +128,7 @@ namespace SteamToolbox.UI.Pages
                 if (k1.Result == CheckResult.Present) kernel = "检测到注入组件在盘（ST 痕迹）";
                 else if (k2.Result == CheckResult.Present) kernel = "检测到 OST 组件在盘";
                 else if (k3.Result == CheckResult.Present) kernel = "检测到 OST 配置在盘";
-                else if (k1.IsChecked && k2.IsChecked && k3.IsChecked) kernel = "未检测到内核痕迹";
+                else if (k1.IsChecked && k2.IsChecked && k3.IsChecked) kernel = "已检查的组件与配置均未在盘";
             }
             _envKernel.Text = kernel;
 
@@ -144,11 +144,16 @@ namespace SteamToolbox.UI.Pages
             }
             else
             {
-                _verdictHead.Text = "结论：" + v.Headline;
+                _verdictHead.Text = v.Level == VerdictLevel.L4
+                    ? string.Format("结论：发现 {0} 项偏离预期；另有 {1} 项关键项未能检测", v.Deviations, v.KeyPending)
+                    : (v.Level == VerdictLevel.L3
+                        ? string.Format("结论：无法判定，{0} 项关键项未能确认", v.KeyUnknownIds.Count)
+                        : "结论：" + v.Headline);
                 _verdictHead.ForeColor = ColorForLevel(v.Level);
                 _verdictCompleteness.Text = v.CompletenessText;
                 _verdictConformance.Text = v.ConformanceText;
-                _verdictNotApplicable.Text = v.NotApplicableText;
+                _verdictNotApplicable.Text = v.KeyNotApplicable == 0 ? string.Empty
+                    : "部分检查不适用，未验证项请查看诊断详情。";
                 _verdictCounts.Text = string.Format("偏离 {0} 项  ·  关键项未确定 {1} 项  ·  推断证据 {2} 项",
                     v.Deviations, v.KeyUnknownIds.Count, v.Inferred);
             }

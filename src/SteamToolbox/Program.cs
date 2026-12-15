@@ -9,7 +9,7 @@ namespace SteamToolbox
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             using (var guard = SingleInstanceGuard.Acquire())
             {
@@ -23,8 +23,28 @@ namespace SteamToolbox
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
-                var settings = AppSettings.Load();
-                var log = new OpLog(settings.DataRoot);
+                AppSettings settings;
+                LaunchOptions options;
+                try
+                {
+                    options = LaunchOptions.Parse(args);
+                    settings = options.CreateSettings();
+                    LaunchOptions.ValidateDataRoot(settings.SteamRoot, settings.DataRoot);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(Redactor.Clean(ex.Message), "启动配置无效",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                OpLog log;
+                try { log = new OpLog(settings.DataRoot); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("无法创建运行日志目录：" + Redactor.Clean(ex.Message), "启动失败",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
                 {
@@ -37,7 +57,7 @@ namespace SteamToolbox
                     "version", typeof(Program).Assembly.GetName().Version.ToString(),
                     "steamRoot", settings.SteamRoot,
                     "dataRoot", settings.DataRoot,
-                    "mode", "w1-preview");
+                    "mode", options.IsSimulation ? "simulation" : "read-only");
 
                 Application.Run(new MainForm(settings, log));
                 log.Write("app.exit", "reason", "user");

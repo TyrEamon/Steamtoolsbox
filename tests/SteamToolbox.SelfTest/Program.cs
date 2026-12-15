@@ -11,7 +11,7 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录；
-    /// K1/K2/K3/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// K1/K2/K3/C1/C4/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -42,6 +42,8 @@ namespace SteamToolbox.SelfTest
             KernelFileProbeChecks();
             K2ProbeChecks();
             K3ProbeChecks();
+            ConfigFileProbeChecks();
+            VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
 
             SortedDictionary<string, FixtureEntry> after = null;
@@ -57,16 +59,17 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3/Runner 执行前后 fixture 树不变", false, beforeError ?? afterError);
+                Check("K1/K2/K3/C1/C4/Runner 执行前后 fixture 树不变", false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("K1/K2/K3/C1/C4/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
             SettingsDefaults();
+            LaunchOptionsChecks.Run(Check);
 
             Console.WriteLine();
             Console.WriteLine(string.Format("{0} 项断言，{1} 失败", _total, _failures));
@@ -435,11 +438,162 @@ namespace SteamToolbox.SelfTest
                 && presentWithUnknown.Item.Basis.Contains("目录"));
         }
 
+        private static void ConfigFileProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+            string validRoot = Path.Combine(fixtures, "c1c4-valid");
+
+            var c1 = ConfigFileProbe.ProbeC1(validRoot);
+            Check("C1 BOM/注释/转义/嵌套/裸词/引号内[]# -> Present/Verified",
+                c1.Result == CheckResult.Present && c1.Evi == Evidence.Verified);
+            Check("C1 有效语法依据", c1.Basis == "VDF 语法有效");
+            Check("C1 元数据与空期望",
+                c1.Id == "C1" && c1.Key && c1.Group == "配置与痕迹"
+                && !c1.Expected.HasValue && c1.App == Applicability.Applicable);
+            Check("C1 依据不含 VDF 原文",
+                !c1.Basis.Contains("AppState") && !c1.Basis.Contains("appid")
+                && !c1.Basis.Contains("quote:"));
+
+            var c1Missing = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-missing"));
+            Check("C1 有效 root 中文件缺失 -> Absent/Verified",
+                c1Missing.Result == CheckResult.Absent && c1Missing.Evi == Evidence.Verified);
+            Check("C1 缺失依据", c1Missing.Basis == "config.vdf 不存在");
+
+            var c1Invalid = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-invalid"));
+            Check("C1 语法损坏 -> Absent/Verified",
+                c1Invalid.Result == CheckResult.Absent && c1Invalid.Evi == Evidence.Verified);
+            Check("C1 损坏依据", c1Invalid.Basis == "VDF 语法损坏");
+
+            var c1MissingRoot = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-missing-root"));
+            Check("C1 root 缺失 -> Unknown/Unknown",
+                c1MissingRoot.Result == CheckResult.Unknown
+                && c1MissingRoot.Evi == Evidence.Unknown);
+            Check("C1 root 缺失依据", c1MissingRoot.Basis.Contains("根目录不存在"));
+
+            var c1Directory = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-directory"));
+            Check("C1 同名目录 -> Unknown/Unknown",
+                c1Directory.Result == CheckResult.Unknown
+                && c1Directory.Evi == Evidence.Unknown
+                && c1Directory.Basis.Contains("目录"));
+
+            var c1Unsupported = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-unsupported"));
+            Check("C1 #base 未支持指令 -> Unknown/Unknown",
+                c1Unsupported.Result == CheckResult.Unknown
+                && c1Unsupported.Evi == Evidence.Unknown
+                && c1Unsupported.Basis.Contains("未支持指令"));
+
+            var c1Include = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-include"));
+            Check("C1 #include 未支持指令 -> Unknown/Unknown",
+                c1Include.Result == CheckResult.Unknown
+                && c1Include.Evi == Evidence.Unknown
+                && c1Include.Basis.Contains("未支持指令"));
+
+            var c1Condition = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-condition"));
+            Check("C1 条件语法 -> Unknown/Unknown",
+                c1Condition.Result == CheckResult.Unknown
+                && c1Condition.Evi == Evidence.Unknown
+                && c1Condition.Basis.Contains("未支持指令"));
+
+            var c1Adjacent = ConfigFileProbe.ProbeC1(
+                Path.Combine(fixtures, "c1-adjacent-condition"));
+            Check("C1 裸词紧邻条件 -> Unknown/Unknown",
+                c1Adjacent.Result == CheckResult.Unknown
+                && c1Adjacent.Evi == Evidence.Unknown
+                && c1Adjacent.Basis.Contains("未支持指令"));
+
+            var c1BareQuote = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-bare-quote"));
+            Check("C1 裸词内引号 -> Absent/Verified（坏语法）",
+                c1BareQuote.Result == CheckResult.Absent
+                && c1BareQuote.Evi == Evidence.Verified
+                && c1BareQuote.Basis == "VDF 语法损坏");
+
+            var c1TooDeep = ConfigFileProbe.ProbeC1(Path.Combine(fixtures, "c1-too-deep"));
+            Check("C1 超深嵌套 -> Unknown 而非坏语法",
+                c1TooDeep.Result == CheckResult.Unknown
+                && c1TooDeep.Evi == Evidence.Unknown
+                && c1TooDeep.Basis.Contains("深度"));
+
+            var c4 = ConfigFileProbe.ProbeC4(validRoot);
+            Check("C4 users 下数字键对象计数为 3（含重复键）",
+                c4.Result == CheckResult.Present
+                && c4.Evi == Evidence.Verified
+                && c4.Basis.Contains("账号对象 3 个"));
+            Check("C4 不数非数字键与数字标量",
+                c4.Basis.Contains("账号对象 3 个") && !c4.Basis.Contains("账号对象 4 个"));
+            Check("C4 元数据与空期望",
+                c4.Id == "C4" && c4.Key && c4.Group == "配置与痕迹"
+                && !c4.Expected.HasValue && c4.App == Applicability.Applicable);
+            Check("C4 依据不含账号名/ID",
+                !c4.Basis.Contains("fixture-a") && !c4.Basis.Contains("1001")
+                && !c4.Basis.Contains("1002") && !c4.Basis.Contains("1003"));
+
+            var c4Zero = ConfigFileProbe.ProbeC4(Path.Combine(fixtures, "c4-zero"));
+            Check("C4 users 空对象 -> Absent/Verified",
+                c4Zero.Result == CheckResult.Absent && c4Zero.Evi == Evidence.Verified);
+            Check("C4 空对象依据", c4Zero.Basis.Contains("账号对象 0 个"));
+
+            var c4Missing = ConfigFileProbe.ProbeC4(Path.Combine(fixtures, "c1-missing"));
+            Check("C4 有效 root 中文件缺失 -> Absent/Verified",
+                c4Missing.Result == CheckResult.Absent && c4Missing.Evi == Evidence.Verified);
+            Check("C4 缺失依据", c4Missing.Basis == "loginusers.vdf 不存在");
+
+            var c4Invalid = ConfigFileProbe.ProbeC4(Path.Combine(fixtures, "c4-invalid"));
+            Check("C4 语法损坏 -> Unknown/Unknown",
+                c4Invalid.Result == CheckResult.Unknown
+                && c4Invalid.Evi == Evidence.Unknown);
+            Check("C4 损坏依据", c4Invalid.Basis == "loginusers.vdf 语法损坏");
+
+            var c4UsersMissing = ConfigFileProbe.ProbeC4(
+                Path.Combine(fixtures, "c4-users-missing"));
+            Check("C4 users 对象不存在 -> Absent/Verified（0 条）",
+                c4UsersMissing.Result == CheckResult.Absent
+                && c4UsersMissing.Evi == Evidence.Verified
+                && c4UsersMissing.Basis.Contains("users 对象不存在")
+                && c4UsersMissing.Basis.Contains("账号对象 0 个"));
+
+            var c4UsersScalar = ConfigFileProbe.ProbeC4(
+                Path.Combine(fixtures, "c4-users-scalar"));
+            Check("C4 users 不是对象 -> Unknown/Unknown",
+                c4UsersScalar.Result == CheckResult.Unknown
+                && c4UsersScalar.Evi == Evidence.Unknown
+                && c4UsersScalar.Basis.Contains("users 不是对象"));
+
+            var c4MissingRoot = ConfigFileProbe.ProbeC4(Path.Combine(fixtures, "c1-missing-root"));
+            Check("C4 root 缺失 -> Unknown/Unknown",
+                c4MissingRoot.Result == CheckResult.Unknown
+                && c4MissingRoot.Evi == Evidence.Unknown
+                && c4MissingRoot.Basis.Contains("根目录不存在"));
+
+            var c4Directory = ConfigFileProbe.ProbeC4(Path.Combine(fixtures, "c4-directory"));
+            Check("C4 同名目录 -> Unknown/Unknown",
+                c4Directory.Result == CheckResult.Unknown
+                && c4Directory.Evi == Evidence.Unknown
+                && c4Directory.Basis.Contains("目录"));
+        }
+
+        private static void VdfParserLimitChecks()
+        {
+            int limit = ConfigFileProbe.MaxBytes;
+
+            var exact = VdfParser.Parse(
+                new StringReader(new string(' ', limit)), limit);
+            Check("VDF 恰好达到字符上限仍可解析",
+                exact.Status == VdfReadStatus.Ok);
+
+            var longBare = VdfParser.Parse(
+                new StringReader(new string('x', limit + 1)), limit);
+            Check("VDF 超长裸词 -> TooLarge", longBare.Status == VdfReadStatus.TooLarge);
+
+            var longComment = VdfParser.Parse(
+                new StringReader("//" + new string('x', limit)), limit);
+            Check("VDF 超长注释 -> TooLarge", longComment.Status == VdfReadStatus.TooLarge);
+        }
+
         private static void DiagnosticsRunnerChecks()
         {
             const string expectedOrder =
                 "P1,P2,P3,K1,K2,K3,K4,E1,E2,E3,C1,C2,C3,C4,C5,C6,A1,A2,A3,S1,S2,S3";
-            string root = Path.Combine(FixtureRoot(), "k3-both-absent");
+            string root = Path.Combine(FixtureRoot(), "c1c4-valid");
 
             var catalog = DiagnosticCatalog.Items;
             int catalogKeys = 0;
@@ -456,8 +610,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 3 真实探测 / 19 占位",
-                catalogReal == 3 && catalog.Count - catalogReal == 19);
+            Check("Catalog 5 真实探测 / 17 占位",
+                catalogReal == 5 && catalog.Count - catalogReal == 17);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -466,8 +620,8 @@ namespace SteamToolbox.SelfTest
             int placeholderCount = CountPlaceholders(run.Items);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 3 真实 / 19 占位",
-                placeholderCount == 19 && run.Items.Count - placeholderCount == 3);
+            Check("Runner default 5 真实 / 17 占位",
+                placeholderCount == 17 && run.Items.Count - placeholderCount == 5);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -490,14 +644,22 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 15 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 15);
+            Check("Runner default 其余 13 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 13);
+            CheckItem runnerC1 = FindItem(run.Items, "C1");
+            CheckItem runnerC4 = FindItem(run.Items, "C4");
+            Check("Runner default C1/C4 已接入真实探测",
+                runnerC1 != null && runnerC4 != null
+                && runnerC1.Result == CheckResult.Present
+                && runnerC1.Evi == Evidence.Verified
+                && runnerC4.Result == CheckResult.Present
+                && runnerC4.Evi == Evidence.Verified);
             Check("Runner default 无期望 -> L3 而非 L1",
                 VerdictEvaluator.Evaluate(run.Items).Level == VerdictLevel.L3);
 
             var full = DiagnosticsRunner.Run(root, true);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 19 占位 Unknown",
-                CountPlaceholders(full.Items) == 19 && AllPlaceholdersUnknown(full.Items));
+            Check("Runner full 17 占位 Unknown",
+                CountPlaceholders(full.Items) == 17 && AllPlaceholdersUnknown(full.Items));
             Check("Runner full 全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));

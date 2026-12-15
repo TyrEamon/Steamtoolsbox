@@ -9,7 +9,9 @@ namespace SteamToolbox.Core.Diag
         None,
         K1,
         K2,
-        K3
+        K3,
+        C1,
+        C4
     }
 
     /// <summary>单个诊断项的静态元数据，不携带任何运行时状态。</summary>
@@ -72,10 +74,10 @@ namespace SteamToolbox.Core.Diag
                 new DiagnosticDefinition("E3", "加载模块的签名/哈希一致性", GLoaded, false, true, DiagnosticProbeKind.None),
 
                 // D4 配置与痕迹
-                new DiagnosticDefinition("C1", "config.vdf 可解析（VDF 语法）", GConfig, true, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("C1", "config.vdf 可解析（VDF 语法）", GConfig, true, false, DiagnosticProbeKind.C1),
                 new DiagnosticDefinition("C2", "注入痕迹（2868840|2868841 等 ID 命中）", GConfig, true, false, DiagnosticProbeKind.None),
                 new DiagnosticDefinition("C3", @"config\st-plug-in 条目数", GConfig, false, false, DiagnosticProbeKind.None),
-                new DiagnosticDefinition("C4", "loginusers.vdf 账号记录数", GConfig, true, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("C4", "loginusers.vdf 账号记录数", GConfig, true, false, DiagnosticProbeKind.C4),
                 new DiagnosticDefinition("C5", "设备令牌记录（RememberedMachineID）", GConfig, false, true, DiagnosticProbeKind.None),
                 new DiagnosticDefinition("C6", "userdata 下 accountId 目录数", GConfig, false, true, DiagnosticProbeKind.None),
 

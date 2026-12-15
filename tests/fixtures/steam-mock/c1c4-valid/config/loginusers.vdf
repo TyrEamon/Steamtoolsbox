@@ -1,0 +1,21 @@
+﻿"users"
+{
+    "1001"
+    {
+        "AccountName" "fixture-a"
+        "Timestamp" "100"
+    }
+    "1002"
+    {
+        "AccountName" "fixture-b"
+    }
+    "1002"
+    {
+        "AccountName" "fixture-c"
+    }
+    "not-a-number"
+    {
+        "AccountName" "fixture-d"
+    }
+    "1003" "scalar-not-account"
+}

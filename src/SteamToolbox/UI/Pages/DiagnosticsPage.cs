@@ -74,7 +74,7 @@ namespace SteamToolbox.UI.Pages
             _banner.ForeColor = Theme.TextSub;
             _banner.AutoSize = true;
             _banner.MaximumSize = new Size(900, 0);
-            _banner.Text = "W1 预览：以下结果由虚构样本生成，未访问真实 Steam 目录。";
+            _banner.Text = "结果来自所选目录的只读探测；未实现项会显示未知。";
             _detail.Font = Theme.Mono;
             _detail.ForeColor = Theme.Text;
             _detail.AutoSize = true;
@@ -126,7 +126,8 @@ namespace SteamToolbox.UI.Pages
 
             var v = _v.Verdict;
             if (v != null) _banner.Text = v.CompletenessText + "　·　" + v.ConformanceText
-                + "　·　结论：" + v.Headline + "　" + v.NotApplicableText + "　（W1 虚构样本）";
+                + "　·　结论：" + v.Headline + "　" + v.NotApplicableText
+                + "\r\n本次检测目录：" + (_v.DiagnosticRoot ?? "尚未执行");
         }
 
         private void ShowDetail()

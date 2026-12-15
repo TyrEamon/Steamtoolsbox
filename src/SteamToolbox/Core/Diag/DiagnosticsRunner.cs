@@ -23,7 +23,7 @@ namespace SteamToolbox.Core.Diag
 
     /// <summary>
     /// 诊断汇总层：按 DiagnosticCatalog 的 STATES 顺序生成 22 项。
-    /// K1/K2/K3 使用真实只读探测；其余项只返回明确的未实现占位，不假定通过或不适用。
+    /// K1/K2/K3/C1/C4 使用真实只读探测；其余项只返回明确的未实现占位，不假定通过或不适用。
     /// 只探测调用方传入的根目录，不读取进程、不写日志。
     /// </summary>
     public static class DiagnosticsRunner
@@ -50,6 +50,12 @@ namespace SteamToolbox.Core.Diag
                         run.K3PairState = k3.PairState;
                         break;
                     }
+                    case DiagnosticProbeKind.C1:
+                        probe = ConfigFileProbe.ProbeC1(steamRoot);
+                        break;
+                    case DiagnosticProbeKind.C4:
+                        probe = ConfigFileProbe.ProbeC4(steamRoot);
+                        break;
                 }
 
                 CheckItem item = probe == null

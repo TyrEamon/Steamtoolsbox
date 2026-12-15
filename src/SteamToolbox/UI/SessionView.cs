@@ -12,5 +12,6 @@ namespace SteamToolbox.UI
         public List<CheckItem> Items;
         public VerdictSummary Verdict;
         public string ProfileName;
+        public string DiagnosticRoot;
     }
 }

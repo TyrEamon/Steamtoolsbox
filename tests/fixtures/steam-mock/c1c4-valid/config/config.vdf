@@ -1,0 +1,13 @@
+﻿"AppState"
+{
+    // fixture comment
+    "appid" "480"
+    "escaped" "quote:\" backslash:\\"
+    "bare" bare_word
+    "quoted" "value[#]"
+
+    "nested"
+    {
+        "child" "value"
+    }
+}

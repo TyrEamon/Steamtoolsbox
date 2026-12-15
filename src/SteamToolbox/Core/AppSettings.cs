@@ -20,6 +20,7 @@ namespace SteamToolbox.Core
         public bool ConfirmEveryWrite = true;
         public int SnapshotKeep = 10;
         public bool DiagnosticsOnStart = true;
+        public bool PersistSettings = true;
 
         public static string DefaultDataRoot()
         {
@@ -71,8 +72,9 @@ namespace SteamToolbox.Core
             return s;
         }
 
-        public void Save()
+        public bool Save()
         {
+            if (!PersistSettings) return true;
             try
             {
                 var dir = Path.GetDirectoryName(PointerPath);
@@ -86,8 +88,9 @@ namespace SteamToolbox.Core
                 sb.AppendLine("snapshotkeep=" + SnapshotKeep.ToString(CultureInfo.InvariantCulture));
                 sb.AppendLine("diagnosticsonstart=" + (DiagnosticsOnStart ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);
+                return true;
             }
-            catch (Exception) { }
+            catch (Exception) { return false; }
         }
 
         private static bool ParseBool(string v, bool fallback)

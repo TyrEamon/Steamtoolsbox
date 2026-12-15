@@ -2,9 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Reflection;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using SteamToolbox.Core;
-using SteamToolbox.Data;
+using SteamToolbox.Core.Diag;
 using SteamToolbox.UI.Pages;
 
 namespace SteamToolbox.UI
@@ -20,7 +21,7 @@ namespace SteamToolbox.UI
         private readonly Label _status = new Label();
         private readonly List<Button> _nav = new List<Button>();
         private readonly PageBase[] _pages = new PageBase[5];
-        private readonly Timer _slowTimer = new Timer();
+        private int _diagnosticGeneration;
 
         private int _current;
 
@@ -31,24 +32,26 @@ namespace SteamToolbox.UI
 
             _view.Settings = settings;
             _view.Log = log;
-            _view.ProfileName = MockDiagnostics.ProfileName;
+            _view.ProfileName = "未设置";
             _view.Items = new List<CheckItem>();
 
-            Text = "SteamToolbox — 环境管理器（W1 预览）";
+            Text = "SteamToolbox — 环境管理器" + (settings.PersistSettings ? "" : "（模拟目录验证）");
             BackColor = Theme.Bg;
             Font = Theme.Body;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1080, 700);
-            MinimumSize = new Size(900, 600);
+            ClientSize = new Size(1180, 760);
+            MinimumSize = new Size(900, 640);
 
             BuildChrome();
             BuildPages();
 
-            _slowTimer.Interval = 900;
-            _slowTimer.Tick += delegate { FinishSlowScan(); };
-
             Navigate(0);
-            RunDiagnostics(false);
+            Shown += delegate
+            {
+                if (_settings.DiagnosticsOnStart && !string.IsNullOrWhiteSpace(_settings.SteamRoot))
+                    RunDiagnostics(false);
+                else _status.Text = BuildStatusText() + "　·　请选择 Steam 目录后执行诊断";
+            };
         }
 
         private void BuildChrome()
@@ -56,7 +59,7 @@ namespace SteamToolbox.UI
             var left = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 176,
+                Width = 200,
                 BackColor = Color.White,
                 Padding = new Padding(0, 12, 0, 0)
             };
@@ -114,9 +117,11 @@ namespace SteamToolbox.UI
 
         private string BuildStatusText()
         {
-            var v = Assembly.GetExecutingAssembly().GetName().Version;
-            return string.Format("v{0}　·　数据根 {1}　·　W1 预览（虚构样本，未读写真实 Steam 目录）",
-                v, _settings.DataRoot);
+            var asm = Assembly.GetExecutingAssembly();
+            var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            string version = info == null ? asm.GetName().Version.ToString() : info.InformationalVersion.Split('+')[0];
+            return string.Format("v{0}　·　只读诊断　·　期望未设置，未实现项保留未知{1}",
+                version, _settings.PersistSettings ? "" : "　·　模拟目录验证");
         }
 
         private void BuildPages()
@@ -155,36 +160,50 @@ namespace SteamToolbox.UI
         }
 
         /// <summary>
-        /// 诊断（W1）：先给出含"检测中"的部分结论，再异步补全慢项。
-        /// 这样能直接验证"未确认不得显示通过"的规则。
+        /// 先显示检测中骨架，在后台对所选目录只读探测；不混用虚构样本。
         /// </summary>
-        private void RunDiagnostics(bool full)
+        private async void RunDiagnostics(bool full)
         {
-            _log.Write("diag.start", "scope", full ? "full" : "default", "driver", "mock");
-
-            _view.Items = MockDiagnostics.Build();
+            if (string.IsNullOrWhiteSpace(_settings.SteamRoot))
+            {
+                _status.Text = "请先在设置中选择 Steam 安装目录。";
+                Navigate(4);
+                return;
+            }
+            int generation = ++_diagnosticGeneration;
+            string root = _settings.SteamRoot;
+            _view.DiagnosticRoot = root;
+            _view.Items = new List<CheckItem>();
+            foreach (var definition in DiagnosticCatalog.Items)
+            {
+                var pending = new CheckItem(definition.Id, definition.Name, definition.Group, definition.Key);
+                pending.Basis = "等待本次只读探测完成";
+                _view.Items.Add(pending);
+            }
             _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
             _status.Text = BuildStatusText() + "　·　" + (full ? "全面诊断" : "默认诊断") + "进行中…";
-
             RefreshAll();
-
-            _slowTimer.Stop();
-            _slowTimer.Start();
-        }
-
-        private void FinishSlowScan()
-        {
-            _slowTimer.Stop();
-            MockDiagnostics.ResolveSlow(_view.Items);
-            _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
-
-            _log.Write("diag.done",
-                "level", _view.Verdict.Level.ToString(),
-                "deviations", _view.Verdict.Deviations.ToString(),
-                "unknown", _view.Verdict.UnknownIds.Count.ToString());
-
-            _status.Text = BuildStatusText();
-            RefreshAll();
+            try
+            {
+                DiagnosticsRun run = await Task.Run(() => DiagnosticsRunner.Run(root, full));
+                if (IsDisposed || generation != _diagnosticGeneration) return;
+                _view.Items = run.Items;
+                _view.Verdict = VerdictEvaluator.Evaluate(run.Items);
+                _status.Text = BuildStatusText();
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                if (IsDisposed || generation != _diagnosticGeneration) return;
+                foreach (var item in _view.Items)
+                {
+                    item.Result = CheckResult.Unknown;
+                    item.Basis = "诊断中断：" + ex.GetType().Name;
+                }
+                _view.Verdict = VerdictEvaluator.Evaluate(_view.Items);
+                _status.Text = "诊断未完成，请查看详情。";
+                RefreshAll();
+            }
         }
 
         private void RefreshAll()
@@ -196,8 +215,7 @@ namespace SteamToolbox.UI
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            _slowTimer.Stop();
-            _slowTimer.Dispose();
+            _diagnosticGeneration++;
             base.OnFormClosed(e);
         }
     }
