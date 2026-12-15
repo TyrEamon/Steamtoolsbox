@@ -1,0 +1,1 @@
+fixture: this path is intentionally a directory named dwmapi.dll

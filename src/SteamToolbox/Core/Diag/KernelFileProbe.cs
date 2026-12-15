@@ -1,12 +1,13 @@
 using System;
 using System.IO;
 using System.Security;
+using System.Text;
 
 namespace SteamToolbox.Core.Diag
 {
     /// <summary>
-    /// K1 只读探测：根目录注入器 XInput1_4.dll。
-    /// 只读取文件元数据，不写盘；不使用 File.Exists，以保留“不存在”与“无权限/IO 失败”的区别。
+    /// K1/K2 只读文件事实探测。只读取文件元数据，不写盘。
+    /// 不使用 File.Exists，以保留“不存在”与“无权限/IO 失败”的区别。
     /// 本切片不携带 Expected，符合性由上层根据期望 profile 计算。
     /// </summary>
     public static class KernelFileProbe
@@ -15,6 +16,17 @@ namespace SteamToolbox.Core.Diag
         public const string ItemName = "根目录注入器 XInput1_4.dll";
         public const string ItemGroup = "内核二进制";
         public const string InjectorFileName = "XInput1_4.dll";
+
+        public const string K2ItemId = "K2";
+        public const string K2ItemName = @"OST 三件套（bin\dwmapi.dll / winmm.dll / OpenSteamTool.dll）";
+
+        // K2 固定检测顺序：bin\dwmapi.dll、根目录 winmm.dll、根目录 OpenSteamTool.dll。
+        private static readonly string[] OstRelativePaths =
+        {
+            @"bin\dwmapi.dll",
+            "winmm.dll",
+            "OpenSteamTool.dll"
+        };
 
         public static CheckItem ProbeK1(string steamRoot)
         {
@@ -26,72 +38,281 @@ namespace SteamToolbox.Core.Diag
             }
 
             string path;
+            string reason;
+            if (!TryCombine(steamRoot, InjectorFileName, out path, out reason))
+            {
+                return Unknown(item, reason);
+            }
+
+            FileFact fact = InspectFile(path, null, "同名路径是目录而非文件，无法判定为注入器文件");
+            switch (fact.Result)
+            {
+                case CheckResult.Present:
+                    item.Result = CheckResult.Present;
+                    item.Evi = Evidence.Verified;
+                    item.Basis = string.Format("只读探测：{0} 存在，大小 {1} 字节", InjectorFileName, fact.Size);
+                    return item;
+                case CheckResult.Absent:
+                    item.Result = CheckResult.Absent;
+                    item.Evi = Evidence.Verified;
+                    item.Basis = string.Format("只读探测：{0} 不存在", InjectorFileName);
+                    return item;
+                default:
+                    return Unknown(item, fact.Detail);
+            }
+        }
+
+        /// <summary>
+        /// K2 恒 Applicable，逐路径记录事实；任一存在即 Present，三路径明确不存在才 Absent。
+        /// 部分命中只写“命中 n/3”，不表述为完整三件套；Expected 留空。
+        /// </summary>
+        public static CheckItem ProbeK2(string steamRoot)
+        {
+            var item = new CheckItem(K2ItemId, K2ItemName, ItemGroup, true);
+            item.App = Applicability.Applicable;
+
+            if (string.IsNullOrWhiteSpace(steamRoot))
+            {
+                return UnknownK2(item, "Steam 根路径为空，无法探测");
+            }
+
+            // 先用只读属性确认根目录本身；根缺失/不可访问仍为 Unknown，
+            // 不能把“bin 子目录缺失”与“根目录不存在”混为一谈。
+            string rootReason;
+            if (!TryCheckRoot(steamRoot, out rootReason))
+            {
+                return UnknownK2(item, rootReason);
+            }
+
+            var facts = new FileFact[OstRelativePaths.Length];
+            for (int i = 0; i < OstRelativePaths.Length; i++)
+            {
+                string path;
+                string reason;
+                if (!TryCombine(steamRoot, OstRelativePaths[i], out path, out reason))
+                {
+                    facts[i] = UnknownFact(reason);
+                    continue;
+                }
+
+                facts[i] = InspectFile(path, steamRoot, "同名路径是目录而非文件，无法判定为文件");
+            }
+
+            int present = 0;
+            int unknown = 0;
+            foreach (var fact in facts)
+            {
+                if (fact.Result == CheckResult.Present) present++;
+                else if (fact.Result == CheckResult.Unknown) unknown++;
+            }
+
+            item.Basis = BuildK2Basis(facts, present, unknown);
+            if (present > 0)
+            {
+                item.Result = CheckResult.Present;
+                item.Evi = Evidence.Verified;
+            }
+            else if (unknown > 0)
+            {
+                item.Result = CheckResult.Unknown;
+                item.Evi = Evidence.Unknown;
+            }
+            else
+            {
+                item.Result = CheckResult.Absent;
+                item.Evi = Evidence.Verified;
+            }
+
+            return item;
+        }
+
+        private static CheckItem UnknownK2(CheckItem item, string reason)
+        {
+            var facts = new FileFact[OstRelativePaths.Length];
+            for (int i = 0; i < facts.Length; i++)
+            {
+                facts[i] = UnknownFact(reason);
+            }
+
+            item.Result = CheckResult.Unknown;
+            item.Evi = Evidence.Unknown;
+            item.Basis = BuildK2Basis(facts, 0, facts.Length);
+            return item;
+        }
+
+        private static string BuildK2Basis(FileFact[] facts, int present, int unknown)
+        {
+            var sb = new StringBuilder();
+            sb.Append("K2 逐路径：");
+            for (int i = 0; i < facts.Length; i++)
+            {
+                if (i > 0) sb.Append("；");
+                sb.Append(OstRelativePaths[i]).Append("=").Append(FactText(facts[i]));
+            }
+            sb.Append("；命中 ").Append(present).Append("/3");
+            if (unknown > 0)
+            {
+                sb.Append("，未知 ").Append(unknown);
+            }
+            return sb.ToString();
+        }
+
+        private static string FactText(FileFact fact)
+        {
+            switch (fact.Result)
+            {
+                case CheckResult.Present: return "存在";
+                case CheckResult.Absent: return "不存在";
+                default: return "未知（" + fact.Detail + "）";
+            }
+        }
+
+        private static bool TryCombine(string root, string relative, out string path, out string reason)
+        {
+            path = null;
+            reason = null;
             try
             {
-                path = Path.Combine(steamRoot, InjectorFileName);
+                path = Path.Combine(root, relative);
+                return true;
             }
             catch (ArgumentException)
             {
-                return Unknown(item, "Steam 根路径无效，无法探测");
+                reason = "Steam 根路径无效，无法探测";
+                return false;
             }
             catch (NotSupportedException)
             {
-                return Unknown(item, "Steam 根路径格式不受支持，无法探测");
+                reason = "Steam 根路径格式不受支持，无法探测";
+                return false;
+            }
+            catch (PathTooLongException)
+            {
+                reason = "探测路径过长（PathTooLongException）";
+                return false;
             }
             catch (SecurityException)
             {
-                return Unknown(item, "无权限构造探测路径");
+                reason = "无权限构造探测路径";
+                return false;
             }
+        }
 
+        private static bool TryCheckRoot(string root, out string reason)
+        {
+            reason = null;
+            try
+            {
+                FileAttributes attributes = File.GetAttributes(root);
+                if ((attributes & FileAttributes.Directory) == 0)
+                {
+                    reason = "Steam 根路径不是目录，无法探测";
+                    return false;
+                }
+                return true;
+            }
+            catch (FileNotFoundException)
+            {
+                reason = "Steam 根目录不存在，无法探测";
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                reason = "Steam 根目录不存在或路径无效，无法探测";
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                reason = "无权限访问 Steam 根目录（UnauthorizedAccessException）";
+                return false;
+            }
+            catch (PathTooLongException)
+            {
+                reason = "Steam 根路径过长（PathTooLongException）";
+                return false;
+            }
+            catch (IOException)
+            {
+                reason = "读取 Steam 根目录失败（IOException）";
+                return false;
+            }
+            catch (NotSupportedException)
+            {
+                reason = "Steam 根路径格式不受支持（NotSupportedException）";
+                return false;
+            }
+            catch (SecurityException)
+            {
+                reason = "无权限访问 Steam 根目录（SecurityException）";
+                return false;
+            }
+            catch (ArgumentException)
+            {
+                reason = "Steam 根路径无效（ArgumentException）";
+                return false;
+            }
+        }
+
+        private static FileFact InspectFile(string path, string knownRoot, string directoryReason)
+        {
             try
             {
                 FileAttributes attributes = File.GetAttributes(path);
                 if ((attributes & FileAttributes.Directory) != 0)
                 {
-                    return Unknown(item, "同名路径是目录而非文件，无法判定为注入器文件");
+                    return UnknownFact(directoryReason);
                 }
 
                 long size = new FileInfo(path).Length;
-                item.Result = CheckResult.Present;
-                item.Evi = Evidence.Verified;
-                item.Basis = string.Format("只读探测：{0} 存在，大小 {1} 字节", InjectorFileName, size);
-                return item;
+                return new FileFact { Result = CheckResult.Present, Size = size };
             }
             catch (FileNotFoundException)
             {
-                item.Result = CheckResult.Absent;
-                item.Evi = Evidence.Verified;
-                item.Basis = string.Format("只读探测：{0} 不存在", InjectorFileName);
-                return item;
+                return new FileFact { Result = CheckResult.Absent };
             }
             catch (DirectoryNotFoundException)
             {
-                return Unknown(item, "Steam 根目录不存在或路径无效，无法确认是未部署还是路径配置错误");
+                if (knownRoot != null)
+                {
+                    string rootReason;
+                    if (TryCheckRoot(knownRoot, out rootReason))
+                    {
+                        // 根目录仍可读，说明只是 bin 等子目录缺失，目标文件明确不存在。
+                        return new FileFact { Result = CheckResult.Absent };
+                    }
+                    return UnknownFact("Steam 根目录在探测过程中不可用：" + rootReason);
+                }
+                return UnknownFact("Steam 根目录不存在或路径无效，无法确认是未部署还是路径配置错误");
             }
             catch (UnauthorizedAccessException)
             {
-                return Unknown(item, "无权限读取文件元数据（UnauthorizedAccessException）");
+                return UnknownFact("无权限读取文件元数据（UnauthorizedAccessException）");
             }
             catch (PathTooLongException)
             {
-                return Unknown(item, "探测路径过长（PathTooLongException）");
+                return UnknownFact("探测路径过长（PathTooLongException）");
             }
             catch (IOException)
             {
-                return Unknown(item, "读取文件元数据失败（IOException）");
+                return UnknownFact("读取文件元数据失败（IOException）");
             }
             catch (NotSupportedException)
             {
-                return Unknown(item, "探测路径格式不受支持（NotSupportedException）");
+                return UnknownFact("探测路径格式不受支持（NotSupportedException）");
             }
             catch (SecurityException)
             {
-                return Unknown(item, "无权限读取文件元数据（SecurityException）");
+                return UnknownFact("无权限读取文件元数据（SecurityException）");
             }
             catch (ArgumentException)
             {
-                return Unknown(item, "探测路径无效（ArgumentException）");
+                return UnknownFact("探测路径无效（ArgumentException）");
             }
+        }
+
+        private static FileFact UnknownFact(string reason)
+        {
+            return new FileFact { Result = CheckResult.Unknown, Detail = reason };
         }
 
         private static CheckItem Unknown(CheckItem item, string reason)
@@ -100,6 +321,13 @@ namespace SteamToolbox.Core.Diag
             item.Evi = Evidence.Unknown;
             item.Basis = "探测失败：" + reason;
             return item;
+        }
+
+        private sealed class FileFact
+        {
+            public CheckResult Result;
+            public long Size;
+            public string Detail;
         }
     }
 }

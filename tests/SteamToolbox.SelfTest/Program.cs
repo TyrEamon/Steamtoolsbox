@@ -25,6 +25,7 @@ namespace SteamToolbox.SelfTest
             OpLogTailRedactionChecks();
             MockSampleShape();
             KernelFileProbeChecks();
+            K2ProbeChecks();
             SettingsDefaults();
 
             Console.WriteLine();
@@ -245,6 +246,78 @@ namespace SteamToolbox.SelfTest
             Check("K1 根目录缺失 -> Unknown（不与不存在混淆）", missingRoot.Result == CheckResult.Unknown);
             Check("K1 根目录缺失 -> 证据 Unknown", missingRoot.Evi == Evidence.Unknown);
             Check("K1 根目录缺失依据说明路径问题", missingRoot.Basis.Contains("根目录不存在"));
+        }
+
+        private static void K2ProbeChecks()
+        {
+            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+
+            var absent = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-absent"));
+            Check("K2 恒 Applicable", absent.App == Applicability.Applicable);
+            Check("K2 不携带期望值", !absent.Expected.HasValue);
+            Check("K2 项元数据对齐 STATES", absent.Id == "K2" && absent.Key
+                && absent.Name == @"OST 三件套（bin\dwmapi.dll / winmm.dll / OpenSteamTool.dll）"
+                && absent.Group == "内核二进制");
+            Check("K2 三路径均不存在 -> Absent", absent.Result == CheckResult.Absent);
+            Check("K2 三路径均不存在 -> Verified", absent.Evi == Evidence.Verified);
+            Check("K2 0/3 逐路径依据", absent.Basis.Contains("命中 0/3")
+                && absent.Basis.Contains(@"bin\dwmapi.dll=不存在")
+                && absent.Basis.Contains("winmm.dll=不存在")
+                && absent.Basis.Contains("OpenSteamTool.dll=不存在")
+                && !absent.Basis.Contains("完整"));
+
+            var one = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-partial-1"));
+            Check("K2 根目录 winmm 存在 -> Present", one.Result == CheckResult.Present);
+            Check("K2 1/3 -> Verified", one.Evi == Evidence.Verified);
+            Check("K2 1/3 不表述为完整", one.Basis.Contains("命中 1/3") && !one.Basis.Contains("完整"));
+            Check("K2 1/3 逐路径依据", one.Basis.Contains("winmm.dll=存在")
+                && one.Basis.Contains(@"bin\dwmapi.dll=不存在")
+                && one.Basis.Contains("OpenSteamTool.dll=不存在"));
+
+            var two = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-partial-2"));
+            Check("K2 bin dwmapi + 根目录 core -> Present", two.Result == CheckResult.Present);
+            Check("K2 2/3 不表述为完整", two.Basis.Contains("命中 2/3") && !two.Basis.Contains("完整"));
+            Check("K2 2/3 逐路径依据", two.Basis.Contains(@"bin\dwmapi.dll=存在")
+                && two.Basis.Contains("OpenSteamTool.dll=存在")
+                && two.Basis.Contains("winmm.dll=不存在"));
+
+            var full = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-full"));
+            Check("K2 3/3 -> Present", full.Result == CheckResult.Present && full.Evi == Evidence.Verified);
+            Check("K2 3/3 逐路径依据", full.Basis.Contains("命中 3/3")
+                && full.Basis.Contains(@"bin\dwmapi.dll=存在")
+                && full.Basis.Contains("winmm.dll=存在")
+                && full.Basis.Contains("OpenSteamTool.dll=存在"));
+
+            var rootNoBin = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-root-exists-bin-missing"));
+            Check("K2 根存在但 bin 缺失 -> Absent", rootNoBin.Result == CheckResult.Absent);
+            Check("K2 根存在但 bin 缺失 -> Verified", rootNoBin.Evi == Evidence.Verified);
+            Check("K2 根存在但 bin 缺失逐路径依据", rootNoBin.Basis.Contains("命中 0/3")
+                && rootNoBin.Basis.Contains(@"bin\dwmapi.dll=不存在")
+                && rootNoBin.Basis.Contains("winmm.dll=不存在")
+                && rootNoBin.Basis.Contains("OpenSteamTool.dll=不存在"));
+
+            var rootFileNoBin = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-root-file-present-bin-missing"));
+            Check("K2 根文件存在但 bin 缺失 -> Present", rootFileNoBin.Result == CheckResult.Present);
+            Check("K2 根文件存在但 bin 缺失 -> Verified", rootFileNoBin.Evi == Evidence.Verified);
+            Check("K2 根文件存在但 bin 缺失为 1/3", rootFileNoBin.Basis.Contains("命中 1/3")
+                && rootFileNoBin.Basis.Contains(@"bin\dwmapi.dll=不存在")
+                && rootFileNoBin.Basis.Contains("winmm.dll=存在")
+                && rootFileNoBin.Basis.Contains("OpenSteamTool.dll=不存在")
+                && !rootFileNoBin.Basis.Contains("完整"));
+
+            var directory = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-directory"));
+            Check("K2 无 Present 且同名目录 -> Unknown", directory.Result == CheckResult.Unknown);
+            Check("K2 同名目录 -> 证据 Unknown", directory.Evi == Evidence.Unknown);
+            Check("K2 同名目录依据", directory.Basis.Contains(@"bin\dwmapi.dll=未知")
+                && directory.Basis.Contains("目录")
+                && directory.Basis.Contains("命中 0/3"));
+
+            var missingRoot = KernelFileProbe.ProbeK2(Path.Combine(fixtures, "k2-missing-root"));
+            Check("K2 根目录缺失 -> Unknown", missingRoot.Result == CheckResult.Unknown);
+            Check("K2 根目录缺失 -> 证据 Unknown", missingRoot.Evi == Evidence.Unknown);
+            Check("K2 根目录缺失逐路径依据", missingRoot.Basis.Contains("命中 0/3")
+                && missingRoot.Basis.Contains("未知 3")
+                && missingRoot.Basis.Contains("根目录不存在"));
         }
 
         private static void SettingsDefaults()

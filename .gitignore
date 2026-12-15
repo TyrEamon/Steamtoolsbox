@@ -1,5 +1,8 @@
 # 编译产物
 bin/
+# 测试 fixture 需要保留虚构的 bin 目录（不是构建产物）
+!tests/fixtures/**/bin/
+!tests/fixtures/**/bin/**
 obj/
 dist/
 *.binlog
