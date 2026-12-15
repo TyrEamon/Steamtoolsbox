@@ -92,8 +92,7 @@ namespace SteamToolbox.UI.Pages
             var p = new Panel
             {
                 Width = 880,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = 330,
                 BackColor = Theme.Card,
                 Padding = new Padding(16, 14, 16, 14),
                 Margin = new Padding(0, 0, 0, 12),
@@ -101,8 +100,7 @@ namespace SteamToolbox.UI.Pages
             };
             var body = new FlowLayoutPanel
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
+                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 Width = 840
@@ -603,8 +601,7 @@ namespace SteamToolbox.UI.Pages
             var p = new Panel
             {
                 Width = 880,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = 72 + lines.Length * 35,
                 BackColor = Theme.Card,
                 Padding = new Padding(16, 14, 16, 14),
                 Margin = new Padding(0, 0, 0, 12),
@@ -612,8 +609,7 @@ namespace SteamToolbox.UI.Pages
             };
             var body = new FlowLayoutPanel
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
+                Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 Width = 840
