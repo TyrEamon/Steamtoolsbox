@@ -46,8 +46,8 @@ namespace SteamToolbox.UI.Pages
             Text = string.Empty
         };
         private readonly Label _result = Theme.Sub(string.Empty);
-        private readonly TextBox _hubKey = new TextBox { Width = 300, UseSystemPasswordChar = true };
-        private readonly FlatButton _saveKey = new FlatButton { Text = "保存密钥", Width = 100 };
+        private readonly TextBox _hubKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
+        private readonly FlatButton _saveKey = new FlatButton { Text = "保存", Width = 96 };
         private readonly Label _quota = Theme.Sub(string.Empty);
 
         private string _text = string.Empty;
@@ -106,49 +106,61 @@ namespace SteamToolbox.UI.Pages
             rows.Controls.Add(RowLabel("App ID"), 0, 0);
             rows.Controls.Add(appRow, 1, 0);
 
-            var keyRow = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card, WrapContents = false };
-            keyRow.Controls.Add(_hubKey);
-            keyRow.Controls.Add(_saveKey);
-            keyRow.Controls.Add(_quota);
+            var keyRow = new TableLayoutPanel
+            {
+                ColumnCount = 2,
+                RowCount = 1,
+                AutoSize = true,
+                BackColor = Theme.Card,
+                Margin = new Padding(0)
+            };
+            keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 276f));
+            keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116f));
+            _hubKey.Dock = DockStyle.Fill;
+            keyRow.Controls.Add(_hubKey, 0, 0);
+            keyRow.Controls.Add(_saveKey, 1, 0);
             rows.Controls.Add(RowLabel("Hubcap 密钥"), 0, 1);
             rows.Controls.Add(keyRow, 1, 1);
 
-            _quota.MaximumSize = new Size(420, 0);
+            _quota.MaximumSize = new Size(760, 0);
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 2);
+            rows.Controls.Add(_quota, 1, 2);
 
-            rows.Controls.Add(RowLabel("写入后端"), 0, 2);
-            rows.Controls.Add(_backend, 1, 2);
+            rows.Controls.Add(RowLabel("写入后端"), 0, 3);
+            rows.Controls.Add(_backend, 1, 3);
 
             _backendHint.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 3);
-            rows.Controls.Add(_backendHint, 1, 3);
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 4);
+            rows.Controls.Add(_backendHint, 1, 4);
 
-            rows.Controls.Add(RowLabel("预览"), 0, 4);
-            rows.Controls.Add(_preview, 1, 4);
+            rows.Controls.Add(RowLabel("预览"), 0, 5);
+            rows.Controls.Add(_preview, 1, 5);
 
             _info.MaximumSize = new Size(760, 0);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 5);
-            rows.Controls.Add(_info, 1, 5);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 6);
-            rows.Controls.Add(_overwrite, 1, 6);
+            rows.Controls.Add(_info, 1, 6);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 7);
+            rows.Controls.Add(_overwrite, 1, 7);
 
             var buttons = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Card };
             buttons.Controls.Add(_write);
-            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 7);
-            rows.Controls.Add(buttons, 1, 7);
-
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 8);
-            rows.Controls.Add(_warn, 1, 8);
+            rows.Controls.Add(buttons, 1, 8);
 
             rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 9);
-            rows.Controls.Add(_result, 1, 9);
+            rows.Controls.Add(_warn, 1, 9);
+
+            rows.Controls.Add(new Label { AutoSize = true, Text = string.Empty }, 0, 10);
+            rows.Controls.Add(_result, 1, 10);
 
             stack.Controls.Add(rows);
 
             var tip = Theme.Sub(
                 "取数顺序：先点「拉取清单」走免费的公开源（maniLuahub、cf-manifest-hub，只有 lua，不花任何额度）。"
-                + "要连对应版本的 manifest 一起要，再单独点「Hubcap 取包」——它每取一次就算一次额度，"
-                + "而且源里没有这个 appid 时也照扣，所以只作补充、不做首选；明确回过 404 的 appid 会记进 hubcap-cache\\miss.txt，再点会先让你确认。"
+                + "点「拉取清单」时会顺手免费问一次 Hubcap 的 /api/v1/status（这个接口实测不计额度），直接告诉你源里有没有这个 appid。"
+                + "要连对应版本的 manifest 一起要，再单独点「Hubcap 取包」——取包才花额度，且发请求前会先查 status，源里明确没有就一分不花。"
+                + "明确没有过的 appid 会记进 hubcap-cache\\miss.txt，再点会先让你确认。"
                 + "全部走系统代理，取过的会缓存。工具不会替你拉游戏档案，也不改加载器状态——那些仍由首页的模式切换负责。");
             tip.MaximumSize = new Size(880, 0);
             stack.Controls.Add(tip);
@@ -165,6 +177,7 @@ namespace SteamToolbox.UI.Pages
                 if (!_hubKey.Focused) _hubKey.Text = saved;
             }
             RefreshBackendHint();
+            RefreshQuota();
             Disarm();
         }
 
@@ -326,17 +339,30 @@ namespace SteamToolbox.UI.Pages
 
             string cacheDir = Path.Combine(_v.Settings.DataRoot ?? string.Empty, "lua-cache");
             var http = new SystemProxyHttp();
-            bool hasKey = (_v.Settings.HubcapKey ?? string.Empty).Trim().Length > 0;
+            string key = (_v.Settings.HubcapKey ?? string.Empty).Trim();
 
             Task.Run(delegate
             {
                 LuaFetchResult fetched = LuaFetcher.Fetch(appId, cacheDir, http, string.Empty);
+
+                // 顺手探一次 Hubcap（这个 status 接口不计额度），结果只用来提示，不影响免费源的结果。
+                HubcapStatus status = null;
+                string statusMessage = string.Empty;
+                if (key.Length > 0)
+                {
+                    HubcapStatus probe;
+                    if (HubcapSource.TryReadStatus(appId, key, http, out probe, out statusMessage)) status = probe;
+                }
+
                 int occurrences;
                 string appInfoMessage;
                 AppInfoPresence presence = AppInfoIndex.Probe(root, appId, out occurrences, out appInfoMessage);
                 try
                 {
-                    BeginInvoke((Action)delegate { OnFreeFetched(fetched, presence, occurrences, appInfoMessage, hasKey); });
+                    BeginInvoke((Action)delegate
+                    {
+                        OnFreeFetched(fetched, status, statusMessage, presence, occurrences, appInfoMessage, key.Length > 0);
+                    });
                 }
                 catch (Exception)
                 {
@@ -346,7 +372,7 @@ namespace SteamToolbox.UI.Pages
         }
 
         /// <summary>
-        /// Hubcap 取包：一次一个 appid，花 1 次额度。明确 404 过的 appid 要先再确认一次。
+        /// Hubcap 取包：一次一个 appid，花 1 次额度。发请求前先免费问一次 status，源里没有就一分不花。
         /// </summary>
         private void StartHubcapFetch()
         {
@@ -368,8 +394,8 @@ namespace SteamToolbox.UI.Pages
             {
                 _hubArmedAppId = appId;
                 _result.ForeColor = Theme.Undetermined;
-                _result.Text = "上次 Hubcap 回的是 404：它库里没有 " + appId.ToString(CultureInfo.InvariantCulture)
-                               + "（已记在 hubcap-cache\\miss.txt，不会再自动试）。再点一次这个按钮仍然会扣 1 次额度，确定要试就再点一次。";
+                _result.Text = "上次查过：Hubcap 库里没有 " + appId.ToString(CultureInfo.InvariantCulture)
+                               + "（记在 hubcap-cache\\miss.txt）。现在已经不会再自动占额度了；要强制重试就再点一次。";
                 return;
             }
 
@@ -379,6 +405,24 @@ namespace SteamToolbox.UI.Pages
 
             Task.Run(delegate
             {
+                var http = new SystemProxyHttp();
+
+                HubcapStatus probe;
+                string probeMessage;
+                if (HubcapSource.TryReadStatus(appId, key, http, out probe, out probeMessage) && probe.NotFound)
+                {
+                    HubcapSource.RecordMiss(hubCache, appId);
+                    try
+                    {
+                        BeginInvoke((Action)delegate { OnHubcapSkipped(probe); });
+                    }
+                    catch (Exception)
+                    {
+                        // 同上。
+                    }
+                    return;
+                }
+
                 HubcapFetchResult hub = HubcapSource.Fetch(appId, key, hubCache, new SystemProxyZipClient());
                 int occurrences;
                 string appInfoMessage;
@@ -394,22 +438,41 @@ namespace SteamToolbox.UI.Pages
             });
         }
 
-        private void OnFreeFetched(LuaFetchResult fetched, AppInfoPresence presence, int occurrences, string appInfoMessage, bool hasKey)
+        private void OnHubcapSkipped(HubcapStatus status)
         {
             _fetch.Enabled = true;
             _fetchHub.Enabled = true;
+            RefreshQuota();
+            _result.ForeColor = Theme.Undetermined;
+            _result.Text = "没花额度。" + status.Describe() + "。";
+            _info.Text = "发取包请求前先查了 /api/v1/status（这个接口不计额度），源里明确没有就不发请求。";
+        }
+
+        private void OnFreeFetched(
+            LuaFetchResult fetched,
+            HubcapStatus hubStatus,
+            string hubStatusMessage,
+            AppInfoPresence presence,
+            int occurrences,
+            string appInfoMessage,
+            bool hasKey)
+        {
+            _fetch.Enabled = true;
+            _fetchHub.Enabled = true;
+
+            string hubLine = HubcapLine(hubStatus, hubStatusMessage, hasKey);
 
             if (fetched == null || !fetched.Ok)
             {
                 _result.ForeColor = Theme.Bad;
                 _result.Text = "免费源没取到：" + (fetched == null ? "没有结果" : fetched.Message);
-                if (hasKey)
+                if (hasKey && (hubStatus == null || hubStatus.Available))
                 {
                     _result.Text += "　→ 想试试 Hubcap 的话，点「Hubcap 取包」（花 1 次额度）。";
                 }
                 _info.Text = fetched == null || fetched.Tried.Count == 0
-                    ? string.Empty
-                    : string.Join("　|　", fetched.Tried.ToArray());
+                    ? hubLine
+                    : string.Join("　|　", fetched.Tried.ToArray()) + "\r\n" + hubLine;
                 return;
             }
 
@@ -430,7 +493,17 @@ namespace SteamToolbox.UI.Pages
             _result.ForeColor = presence == AppInfoPresence.Missing ? Theme.Undetermined : Theme.Ok;
             _result.Text = "取到了（免费源）。" + script.Summary() + "　" + fetched.Describe();
             _info.Text = AppInfoLine(presence, occurrences, appInfoMessage)
-                         + "\r\n只有 lua：Steam 会用库里记录的清单，版本可能不是最新的。要配套的清单文件再点「Hubcap 取包」。";
+                         + "\r\n只有 lua：Steam 会用库里记录的清单，版本可能不是最新的。"
+                         + "\r\n" + hubLine;
+        }
+
+        /// <summary>把 status 探针的结果写成一句人话；没密钥/查不到时说明原因，不吓人。</summary>
+        private static string HubcapLine(HubcapStatus status, string message, bool hasKey)
+        {
+            if (!hasKey) return "Hubcap：没填密钥，跳过（免费源不受影响）。";
+            if (status == null) return "Hubcap 状态没查到：" + message;
+            if (status.NotFound) return status.Describe() + "（取包按钮不会再花额度）。";
+            return status.Describe() + "；要配套清单就点「Hubcap 取包」。";
         }
 
         private void OnHubcapFetched(HubcapFetchResult hub, AppInfoPresence presence, int occurrences, string appInfoMessage)

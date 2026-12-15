@@ -135,7 +135,54 @@ namespace SteamToolbox.Core.Manifest
             if (!HasValues) return string.Empty;
             string text = "今日已用 " + Used.ToString(CultureInfo.InvariantCulture) +
                           " / " + Limit.ToString(CultureInfo.InvariantCulture);
-            if (ExpiresAt.Length > 0) text += "　密钥到期 " + ExpiresAt;
+            if (ExpiresAt.Length > 0) text += "　密钥到期 " + FriendlyDate(ExpiresAt);
+            return text;
+        }
+
+        /// <summary>源给的到期时间是带微秒的 ISO 串，显示时收成“yyyy-MM-dd HH:mm（本地）”。</summary>
+        public static string FriendlyDate(string iso)
+        {
+            DateTime parsed;
+            if (!DateTime.TryParse(iso, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out parsed))
+            {
+                return iso;
+            }
+            return parsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>
+    /// GET /api/v1/status/&lt;appid&gt; 的结果。实测这个接口不计额度（连查三次 daily_usage 都不动），
+    /// 所以先用它判断源里有没有，再决定要不要花额度取包。
+    /// </summary>
+    public sealed class HubcapStatus
+    {
+        public int AppId;
+        public string GameName = string.Empty;
+        public string Status = string.Empty;
+        public bool ManifestFileExists;
+        public long FileSize;
+        public bool NeedsUpdate;
+
+        public bool Available
+        {
+            get { return Status == "available"; }
+        }
+
+        public bool NotFound
+        {
+            get { return Status == "not_found"; }
+        }
+
+        public string Describe()
+        {
+            if (NotFound) return "Hubcap 库里没有这个 appid";
+            string text = Available ? "Hubcap 有" : "Hubcap 状态 " + Status;
+            if (GameName.Length > 0) text += "：" + GameName;
+            if (FileSize > 0) text += "，清单包 " + (FileSize / 1024).ToString(CultureInfo.InvariantCulture) + " KB";
+            if (Available && !ManifestFileExists) text += "，但源里清单文件缺失";
+            if (NeedsUpdate) text += "，源标了待更新";
             return text;
         }
     }
@@ -151,6 +198,11 @@ namespace SteamToolbox.Core.Manifest
         public static string PackageUrl(int appId)
         {
             return BaseUrl + "/api/v1/manifest/" + appId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static string StatusUrl(int appId)
+        {
+            return BaseUrl + "/api/v1/status/" + appId.ToString(CultureInfo.InvariantCulture);
         }
 
         public static string StatsUrl
@@ -222,6 +274,69 @@ namespace SteamToolbox.Core.Manifest
 
             result.Message = result.Tried.Count == 0 ? "取不到清单包" : result.Tried[0];
             return result;
+        }
+
+        /// <summary>free 探针：/api/v1/status/&lt;appid&gt; 不计额度，用来判断要不要真的花额度取包。</summary>
+        public static bool TryReadStatus(int appId, string apiKey, ILuaHttp http, out HubcapStatus status, out string message)
+        {
+            status = null;
+            message = string.Empty;
+
+            if (appId <= 0)
+            {
+                message = "appid 要填正整数";
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                message = "还没有填 Hubcap 密钥";
+                return false;
+            }
+
+            string json;
+            string httpMessage;
+            if (!http.TryGetWithBearer(StatusUrl(appId), apiKey, out json, out httpMessage))
+            {
+                message = httpMessage;
+                return false;
+            }
+
+            return TryParseStatus(appId, json, out status, out message);
+        }
+
+        public static bool TryParseStatus(int appId, string json, out HubcapStatus status, out string message)
+        {
+            status = null;
+            message = string.Empty;
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                message = "状态响应是空的";
+                return false;
+            }
+
+            Match state = Regex.Match(json, "\"status\"\\s*:\\s*\"([^\"]*)\"");
+            if (!state.Success)
+            {
+                message = "状态响应里没有 status 字段";
+                return false;
+            }
+
+            var parsed = new HubcapStatus { AppId = appId, Status = state.Groups[1].Value };
+
+            Match name = Regex.Match(json, "\"game_name\"\\s*:\\s*\"([^\"]*)\"");
+            if (name.Success) parsed.GameName = name.Groups[1].Value;
+
+            Match exists = Regex.Match(json, "\"manifest_file_exists\"\\s*:\\s*(true|false)");
+            if (exists.Success) parsed.ManifestFileExists = exists.Groups[1].Value == "true";
+
+            Match size = Regex.Match(json, "\"file_size\"\\s*:\\s*(\\d+)");
+            if (size.Success) long.TryParse(size.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed.FileSize);
+
+            Match update = Regex.Match(json, "\"needs_update\"\\s*:\\s*(true|false)");
+            if (update.Success) parsed.NeedsUpdate = update.Groups[1].Value == "true";
+
+            status = parsed;
+            return true;
         }
 
         /// <summary>额度是“顺带看一眼”，取不到不影响主流程，所以失败只回 message。</summary>

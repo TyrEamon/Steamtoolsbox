@@ -288,6 +288,11 @@ namespace SteamToolbox.SelfTest
             check("hubcap: 额度数值正确", usage != null && usage.Used == 7 && usage.Limit == 25,
                 usage == null ? "-" : usage.Describe());
             check("hubcap: 额度到期时间带上", usage != null && usage.ExpiresAt.Length > 0, usage == null ? "-" : usage.ExpiresAt);
+            check("hubcap: 到期时间显示收成分钟",
+                HubcapUsage.FriendlyDate("2026-12-22T17:53:32.831902Z").Length == 16,
+                HubcapUsage.FriendlyDate("2026-12-22T17:53:32.831902Z"));
+            check("hubcap: 不认识的日期原样返回",
+                HubcapUsage.FriendlyDate("not-a-date") == "not-a-date", "-");
             HubcapUsage none;
             check("hubcap: 没有额度字段时判失败", !HubcapSource.TryParseUsage("{\"status\":\"ok\"}", out none, out message), message);
             check("hubcap: 401 提示密钥问题",
@@ -317,6 +322,47 @@ namespace SteamToolbox.SelfTest
             check("hubcap: miss.txt 里只剩真 404 的 appid",
                 File.ReadAllText(HubcapSource.MissFile(hubCache)).Trim() == "4001890",
                 File.ReadAllText(HubcapSource.MissFile(hubCache)).Trim().Replace("\r", " ").Replace("\n", " "));
+
+            // ---- 免费探针：/api/v1/status 实测不扣额度，先问再决定要不要花额度取包 ----
+            check("hubcap: status 地址拼对",
+                HubcapSource.StatusUrl(4001890) == "https://hubcapmanifest.com/api/v1/status/4001890",
+                HubcapSource.StatusUrl(4001890));
+
+            const string availableJson =
+                "{\"app_id\":\"4001890\",\"game_name\":\"How to Fish\",\"status\":\"available\",\"manifest_file_exists\":true,"
+                + "\"update_in_progress\":false,\"file_size\":50153,\"needs_update\":false}";
+            HubcapStatus status;
+            string statusMessage;
+            check("hubcap: status 能解析",
+                HubcapSource.TryParseStatus(4001890, availableJson, out status, out statusMessage), statusMessage);
+            check("hubcap: status 判为有货", status != null && status.Available && !status.NotFound,
+                status == null ? "-" : status.Status);
+            check("hubcap: status 带游戏名", status != null && status.GameName == "How to Fish",
+                status == null ? "-" : status.GameName);
+            check("hubcap: status 带包大小", status != null && status.FileSize == 50153,
+                status == null ? "-" : status.FileSize.ToString());
+            check("hubcap: status 说明里带 KB", status != null && status.Describe().IndexOf("KB", StringComparison.Ordinal) >= 0,
+                status == null ? "-" : status.Describe());
+
+            const string absentJson = "{\"app_id\":\"999999999\",\"status\":\"not_found\",\"message\":\"Game not found in library\"}";
+            HubcapStatus absent;
+            check("hubcap: not_found 能解析",
+                HubcapSource.TryParseStatus(999999999, absentJson, out absent, out statusMessage), statusMessage);
+            check("hubcap: not_found 判为没有", absent != null && absent.NotFound && !absent.Available,
+                absent == null ? "-" : absent.Status);
+            check("hubcap: not_found 说明可读", absent != null && absent.Describe().IndexOf("没有", StringComparison.Ordinal) >= 0,
+                absent == null ? "-" : absent.Describe());
+            check("hubcap: status 缺字段时判失败",
+                !HubcapSource.TryParseStatus(1, "{\"ok\":true}", out absent, out statusMessage), statusMessage);
+
+            var statusHttp = new FakeHttp();
+            statusHttp.Body[HubcapSource.StatusUrl(4001890)] = availableJson;
+            HubcapStatus probed;
+            check("hubcap: status 走 Bearer 取到",
+                HubcapSource.TryReadStatus(4001890, "test-key", statusHttp, out probed, out statusMessage) && probed.Available,
+                statusMessage);
+            check("hubcap: 没密钥时不发 status 请求",
+                !HubcapSource.TryReadStatus(4001890, "  ", statusHttp, out probed, out statusMessage), statusMessage);
         }
 
         private static byte[] BuildZip(Dictionary<string, byte[]> files)
