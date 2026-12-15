@@ -16,7 +16,8 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑与只读探测（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则 / ACL 推断 / 卷空间），不触碰真实 Steam 目录；
-    /// K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// P1 只使用虚构进程事实或 Disabled/Simulation 来源，不读取本机 steam 进程。
     /// </summary>
     internal static class Program
     {
@@ -49,6 +50,7 @@ namespace SteamToolbox.SelfTest
             K3ProbeChecks();
             ConfigFileProbeChecks();
             InjectionTraceProbeChecks();
+            ProcessFactChecks();
             DirectoryCountProbeChecks();
             LandingDirectoryProbeChecks();
             StorageSpaceProbeChecks();
@@ -70,13 +72,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变",
+                Check("P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变",
                     false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("P1/K1/K2/K3/C1/C2/C3/C4/C6/S1/S2/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -809,6 +811,130 @@ namespace SteamToolbox.SelfTest
                 && item.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0;
         }
 
+        private static void ProcessFactChecks()
+        {
+            var absent = ProcessStatusProbe.ProbeP1(
+                new FakeProcessFactSource(ProcessFactResult.Absent()));
+            Check("P1 无进程 -> Absent/Verified",
+                absent.Result == CheckResult.Absent
+                && absent.Evi == Evidence.Verified
+                && absent.Basis == "steam 进程 0 个");
+            Check("P1 元数据与空期望",
+                absent.Id == "P1" && absent.Key && absent.Group == "进程与环境"
+                && !absent.Expected.HasValue && absent.App == Applicability.Applicable);
+
+            var present = ProcessStatusProbe.ProbeP1(
+                new FakeProcessFactSource(ProcessFactResult.Present(1)));
+            Check("P1 进程与 StartTime 可读 -> Present/Verified",
+                present.Result == CheckResult.Present
+                && present.Evi == Evidence.Verified
+                && present.Basis == "steam 进程 1 个；StartTime 可读");
+
+            var multiple = ProcessStatusProbe.ProbeP1(
+                new FakeProcessFactSource(ProcessFactResult.Present(3)));
+            Check("P1 Present 依据只写数量与通用原因",
+                multiple.Result == CheckResult.Present
+                && multiple.Basis == "steam 进程 3 个；StartTime 可读");
+
+            var queryFailed = ProcessStatusProbe.ProbeP1(
+                new FakeProcessFactSource(ProcessFactResult.QueryFailed()));
+            Check("P1 进程查询失败 -> Unknown/Unknown",
+                queryFailed.Result == CheckResult.Unknown
+                && queryFailed.Evi == Evidence.Unknown
+                && queryFailed.Basis == "进程查询失败");
+
+            var startTimeFailed = ProcessStatusProbe.ProbeP1(
+                new FakeProcessFactSource(ProcessFactResult.StartTimeFailed(1)));
+            Check("P1 StartTime 读取失败 -> Unknown/Unknown",
+                startTimeFailed.Result == CheckResult.Unknown
+                && startTimeFailed.Evi == Evidence.Unknown
+                && startTimeFailed.Basis == "进程 StartTime 不可读");
+
+            var disabled = ProcessStatusProbe.ProbeP1(ProcessFactSources.Default);
+            Check("P1 默认来源未注入 -> Unknown/Unknown",
+                disabled.Result == CheckResult.Unknown
+                && disabled.Evi == Evidence.Unknown
+                && disabled.Basis == "未注入进程事实来源");
+
+            var simulation = ProcessStatusProbe.ProbeP1(ProcessFactSources.Simulation);
+            Check("P1 模拟来源 -> Unknown/Unknown 且说明不检测",
+                simulation.Result == CheckResult.Unknown
+                && simulation.Evi == Evidence.Unknown
+                && simulation.Basis == "模拟模式不检测本机进程");
+
+            var nullSource = ProcessStatusProbe.ProbeP1(null);
+            Check("P1 空来源 -> Unknown/Unknown",
+                nullSource.Result == CheckResult.Unknown
+                && nullSource.Evi == Evidence.Unknown
+                && nullSource.Basis == "进程事实来源不可用");
+
+            var throwing = ProcessStatusProbe.ProbeP1(new ThrowingProcessFactSource());
+            Check("P1 来源异常不外泄 -> Unknown/Unknown",
+                throwing.Result == CheckResult.Unknown
+                && throwing.Evi == Evidence.Unknown
+                && throwing.Basis == "进程查询失败"
+                && throwing.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && throwing.Basis.IndexOf("InvalidOperation", StringComparison.Ordinal) < 0);
+
+            bool zeroRejected = false;
+            try
+            {
+                ProcessFactResult.Present(0);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                zeroRejected = true;
+            }
+            Check("P1 Present 拒绝 0 进程", zeroRejected);
+
+            IProcessFactSource uiSimulation = ProcessFactSources.ForUi(true);
+            Check("UI 模拟接线不选 Live 来源",
+                uiSimulation != null && !(uiSimulation is LiveProcessFactSource));
+            Check("UI 模拟接线 P1 维持 Unknown/Unknown",
+                ProcessStatusProbe.ProbeP1(uiSimulation).Result == CheckResult.Unknown
+                && ProcessStatusProbe.ProbeP1(uiSimulation).Evi == Evidence.Unknown);
+
+            IProcessFactSource uiLive = ProcessFactSources.ForUi(false);
+            Check("UI 正常接线使用 Live 来源",
+                uiLive is LiveProcessFactSource);
+
+            string runnerRoot = Path.Combine(FixtureRoot(), "c1c4-valid");
+            DiagnosticsRun runnerPresent = DiagnosticsRunner.Run(
+                runnerRoot, false,
+                new FakeProcessFactSource(ProcessFactResult.Present(1)));
+            Check("Runner 注入进程事实后 P1 生效",
+                runnerPresent.Count == 22
+                && FindItem(runnerPresent.Items, "P1").Result == CheckResult.Present
+                && FindItem(runnerPresent.Items, "P1").Evi == Evidence.Verified);
+
+            DiagnosticsRun runnerSimulation = DiagnosticsRunner.Run(
+                runnerRoot, false, ProcessFactSources.Simulation);
+            Check("Runner 模拟来源 P1 维持 Unknown/Unknown",
+                runnerSimulation.Count == 22
+                && FindItem(runnerSimulation.Items, "P1").Result == CheckResult.Unknown
+                && FindItem(runnerSimulation.Items, "P1").Evi == Evidence.Unknown
+                && FindItem(runnerSimulation.Items, "P1").Basis == "模拟模式不检测本机进程");
+
+            Check("P1 依据不含路径/异常/PID/用户名/启动时间",
+                P1BasisSafe(absent)
+                && P1BasisSafe(present)
+                && P1BasisSafe(queryFailed)
+                && P1BasisSafe(startTimeFailed)
+                && P1BasisSafe(disabled)
+                && P1BasisSafe(simulation));
+        }
+
+        private static bool P1BasisSafe(CheckItem item)
+        {
+            return item.Basis.IndexOf("\\", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("/", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("InvalidOperation", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("PID", StringComparison.Ordinal) < 0
+                && item.Basis.IndexOf("User", StringComparison.OrdinalIgnoreCase) < 0
+                && item.Basis.IndexOf("steam.exe", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
         private static void DirectoryCountProbeChecks()
         {
             string fixtures = FixtureRoot();
@@ -1153,8 +1279,8 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 10 真实探测 / 12 占位",
-                catalogReal == 10 && catalog.Count - catalogReal == 12);
+            Check("Catalog 11 真实探测 / 11 占位",
+                catalogReal == 11 && catalog.Count - catalogReal == 11);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
@@ -1166,9 +1292,10 @@ namespace SteamToolbox.SelfTest
                 + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 9 项实际执行 / 13 项占位",
-                defaultExecuted == 9 && defaultPlaceholders == 13
-                && run.Items.Count - defaultUnresolved == 9);
+            Check("Runner default 10 项真实定义 / 12 项占位",
+                defaultExecuted == 10 && defaultPlaceholders == 12);
+            Check("Runner default 9 项有确定结果 / P1 未注入 Unknown",
+                run.Items.Count - defaultUnresolved == 9);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -1191,7 +1318,15 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 9 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 9);
+            Check("Runner default 其余 9 项 Unknown（含 P1 未注入）",
+                CountResult(run.Items, CheckResult.Unknown) == 9);
+            CheckItem runnerP1 = FindItem(run.Items, "P1");
+            Check("Runner default P1 不读取本机进程且 Unknown/Unknown",
+                runnerP1 != null
+                && runnerP1.Result == CheckResult.Unknown
+                && runnerP1.Evi == Evidence.Unknown
+                && runnerP1.Basis == "未注入进程事实来源"
+                && runnerP1.Basis.IndexOf("StartTime 可读", StringComparison.Ordinal) < 0);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
             CheckItem runnerC2 = FindItem(run.Items, "C2");
             CheckItem runnerC3 = FindItem(run.Items, "C3");
@@ -1242,10 +1377,11 @@ namespace SteamToolbox.SelfTest
             int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
                 + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 10 项实际执行 / 12 项占位",
-                fullExecuted == 10 && fullPlaceholders == 12
-                && full.Items.Count - fullUnresolved == 10);
-            Check("Runner full 12 项占位 Unknown",
+            Check("Runner full 11 项真实定义 / 11 项占位",
+                fullExecuted == 11 && fullPlaceholders == 11);
+            Check("Runner full 10 项有确定结果 / P1 未注入 Unknown",
+                full.Items.Count - fullUnresolved == 10);
+            Check("Runner full 12 项 Unknown（含 P1 未注入）",
                 CountResult(full.Items, CheckResult.Unknown) == 12);
             Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
@@ -1253,6 +1389,12 @@ namespace SteamToolbox.SelfTest
             Check("Runner full Expected 全空", AllExpectedNull(full.Items));
             Check("Runner full 保留 K3 配对态",
                 full.K3PairState == K3PairState.BothAbsent);
+            CheckItem fullP1 = FindItem(full.Items, "P1");
+            Check("Runner full P1 仍不读取本机进程且 Unknown/Unknown",
+                fullP1 != null
+                && fullP1.Result == CheckResult.Unknown
+                && fullP1.Evi == Evidence.Unknown
+                && fullP1.Basis == "未注入进程事实来源");
             CheckItem fullC2 = FindItem(full.Items, "C2");
             CheckItem fullC3 = FindItem(full.Items, "C3");
             CheckItem fullC6 = FindItem(full.Items, "C6");
@@ -1550,6 +1692,29 @@ namespace SteamToolbox.SelfTest
             public long Size;
             public long LastWriteUtcTicks;
             public string Sha256;
+        }
+
+        private sealed class FakeProcessFactSource : IProcessFactSource
+        {
+            private readonly ProcessFactResult _result;
+
+            public FakeProcessFactSource(ProcessFactResult result)
+            {
+                _result = result;
+            }
+
+            public ProcessFactResult Read()
+            {
+                return _result;
+            }
+        }
+
+        private sealed class ThrowingProcessFactSource : IProcessFactSource
+        {
+            public ProcessFactResult Read()
+            {
+                throw new InvalidOperationException("must not leak");
+            }
         }
 
         private static CheckItem It(string id, bool key, CheckResult result, CheckResult? expected, Evidence evi)

@@ -7,6 +7,7 @@ namespace SteamToolbox.Core.Diag
     public enum DiagnosticProbeKind
     {
         None,
+        P1,
         K1,
         K2,
         K3,
@@ -63,7 +64,7 @@ namespace SteamToolbox.Core.Diag
             new ReadOnlyCollection<DiagnosticDefinition>(new[]
             {
                 // D1 进程与环境
-                new DiagnosticDefinition("P1", "Steam 主进程运行状态", GProcess, true, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("P1", "Steam 主进程运行状态", GProcess, true, false, DiagnosticProbeKind.P1),
                 new DiagnosticDefinition("P2", "启动命令行（调试口 / 注入参数）", GProcess, false, false, DiagnosticProbeKind.None),
                 new DiagnosticDefinition("P3", "客户端类型（原生 / SteamTools 启动器）", GProcess, false, false, DiagnosticProbeKind.None),
 

@@ -17,6 +17,7 @@ namespace SteamToolbox.UI
 
         private readonly AppSettings _settings;
         private readonly OpLog _log;
+        private readonly IProcessFactSource _processFacts;
         private readonly SessionView _view = new SessionView();
         private readonly Panel _host = new Panel();
         private readonly Label _status = new Label();
@@ -26,10 +27,12 @@ namespace SteamToolbox.UI
 
         private int _current;
 
-        public MainForm(AppSettings settings, OpLog log)
+        public MainForm(AppSettings settings, OpLog log, IProcessFactSource processFacts)
         {
             _settings = settings;
             _log = log;
+            // 正常启动由 Program 注入 Live；缺失时退回不查询进程的默认来源，避免自检误读本机。
+            _processFacts = processFacts ?? ProcessFactSources.Default;
 
             _view.Settings = settings;
             _view.Log = log;
@@ -192,7 +195,7 @@ namespace SteamToolbox.UI
             {
                 DiagnosticsRun run = await Task.Run(() =>
                 {
-                    var result = DiagnosticsRunner.Run(root, full);
+                    var result = DiagnosticsRunner.Run(root, full, _processFacts);
                     try { logPath = DiagnosticLog.Write(dataRoot, root, result); }
                     catch (Exception ex) { logError = ex.GetType().Name; }
                     return result;

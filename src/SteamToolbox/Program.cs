@@ -2,6 +2,7 @@ using System;
 using System.Windows.Forms;
 using SteamToolbox.App;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Diag;
 using SteamToolbox.Core.Log;
 using SteamToolbox.UI;
 
@@ -61,7 +62,9 @@ namespace SteamToolbox
                     "dataRoot", settings.DataRoot,
                     "mode", options.IsSimulation ? "simulation" : "read-only");
 
-                Application.Run(new MainForm(settings, log));
+                // 正常 UI 显式使用 Live；模拟模式使用不查询本机进程的 Simulation 来源。
+                IProcessFactSource processFacts = ProcessFactSources.ForUi(options.IsSimulation);
+                Application.Run(new MainForm(settings, log, processFacts));
                 log.Write("app.exit", "reason", "user");
             }
         }
