@@ -25,6 +25,18 @@ namespace SteamToolbox.Core.Switching
         public string SmallAccountId { get; set; }
 
         /// <summary>
+        /// 大号 SteamID64。切到大号时把 Steam 的自动登录指向它；切小号时再指回
+        /// <see cref="SmallAccountId"/>。为空则该模式不动账号，只在结果里提示。
+        /// </summary>
+        public string BigAccountId { get; set; }
+
+        /// <summary>
+        /// 账号切换接缝：成功返回空串 / null，失败返回原因。
+        /// 留空时真实改写 loginusers.vdf 与注册表 AutoLoginUser。
+        /// </summary>
+        public System.Func<string, string, string> LoginSelectProbe { get; set; }
+
+        /// <summary>
         /// 进程探测接缝：返回仍在运行的进程摘要（空串表示没有在跑）。
         /// 留空时读本机真实进程表；自检用它把"Steam 正在运行"从断言里排除掉。
         /// </summary>
@@ -36,13 +48,14 @@ namespace SteamToolbox.Core.Switching
         /// </summary>
         public System.Func<string> StopProbe { get; set; }
 
-        public static SwitchRealOptions Default(string smallAccountId)
+        public static SwitchRealOptions Default(string smallAccountId, string bigAccountId = null)
         {
             return new SwitchRealOptions
             {
                 StopSteamFirst = true,
                 LaunchAfterSwitch = true,
-                SmallAccountId = smallAccountId
+                SmallAccountId = smallAccountId,
+                BigAccountId = bigAccountId
             };
         }
     }

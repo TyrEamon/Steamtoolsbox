@@ -220,7 +220,7 @@ namespace SteamToolbox.UI
         /// </summary>
         private SwitchRealOptions BuildRealOptions()
         {
-            var options = SwitchRealOptions.Default(_settings.SmallAccountId);
+            var options = SwitchRealOptions.Default(_settings.SmallAccountId, _settings.BigAccountId);
             options.StopSteamFirst = _settings.StopSteamBeforeSwitch;
             options.LaunchAfterSwitch = _settings.LaunchAfterSwitch;
             options.SteamToolsExe = _settings.SteamToolsExe;

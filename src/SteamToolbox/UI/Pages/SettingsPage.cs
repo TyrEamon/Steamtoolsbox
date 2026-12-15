@@ -6,6 +6,7 @@ using System.Windows.Forms;
 using SteamToolbox.Core;
 using SteamToolbox.Core.Log;
 using SteamToolbox.Core.State;
+using SteamToolbox.Core.Steam;
 using SteamToolbox.App;
 
 namespace SteamToolbox.UI.Pages
@@ -29,6 +30,7 @@ namespace SteamToolbox.UI.Pages
         private readonly TextBox _steamToolsExe = new TextBox();
         private readonly TextBox _ostSource = new TextBox();
         private readonly TextBox _smallId = new TextBox();
+        private readonly TextBox _bigId = new TextBox();
         private readonly CheckBox _stopSteam = new CheckBox();
         private readonly CheckBox _launchAfter = new CheckBox();
 
@@ -111,6 +113,7 @@ namespace SteamToolbox.UI.Pages
             _steamToolsExe.Width = 500;
             _ostSource.Width = 500;
             _smallId.Width = 200;
+            _bigId.Width = 200;
             var browseTools = new FlatButton { Text = "选择…", Width = 76, Margin = new Padding(8, 0, 0, 0) };
             browseTools.Click += delegate
             {
@@ -149,7 +152,29 @@ namespace SteamToolbox.UI.Pages
 
             AddRow(grid, "小号 SteamID64", _smallId);
             AddRow(grid, string.Empty, Theme.Sub(
-                "用于判断“当前在线账号是不是小号”。留空时大号切换会无条件保存小号配置快照（与脚本行为一致）。"));
+                "用于判断“当前在线账号是不是小号”，切小号时也用它把 Steam 的自动登录指回小号。留空时大号切换会无条件保存小号配置快照（与脚本行为一致）。"));
+
+            var pickBig = new FlatButton { Text = "从本机选…", Width = 96, Margin = new Padding(8, 0, 0, 0) };
+            pickBig.Click += delegate
+            {
+                var accounts = LoginUsersFile.Read(_steamRoot.Text.Trim());
+                if (accounts.Count == 0)
+                {
+                    MessageBox.Show(
+                        "没读到 config\\loginusers.vdf 里的账号。先确认上面的 Steam 目录填对了，并至少用目标账号登录过一次 Steam。",
+                        "没有可选的账号", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                SteamLoginAccount picked = AccountPickerForm.Pick(this, accounts);
+                if (picked != null) _bigId.Text = picked.Id;
+            };
+            var bigFlow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            bigFlow.Controls.Add(_bigId);
+            bigFlow.Controls.Add(pickBig);
+            AddRow(grid, "大号 SteamID64", bigFlow);
+            AddRow(grid, string.Empty, Theme.Sub(
+                "切到大号时把 Steam 的自动登录改成这个号（改 loginusers.vdf 与注册表 AutoLoginUser）。"
+                + "输入 17 位数字，例如 7656119…；要先用该号在本机登录过一次，账号才在清单里。"));
 
             _stopSteam.Text = "切换前自动结束 steam / steamwebhelper / SteamTools";
             _stopSteam.AutoSize = true;
@@ -195,6 +220,7 @@ namespace SteamToolbox.UI.Pages
             _steamToolsExe.Text = s.SteamToolsExe ?? string.Empty;
             _ostSource.Text = s.OstSourceRoot ?? string.Empty;
             _smallId.Text = s.SmallAccountId ?? string.Empty;
+            _bigId.Text = s.BigAccountId ?? string.Empty;
             _stopSteam.Checked = s.StopSteamBeforeSwitch;
             _launchAfter.Checked = s.LaunchAfterSwitch;
             SelectProfile(_v.ExpectedProfile);
@@ -209,8 +235,29 @@ namespace SteamToolbox.UI.Pages
             _steamToolsExe.ReadOnly = !editable;
             _ostSource.ReadOnly = !editable;
             _smallId.ReadOnly = !editable;
+            _bigId.ReadOnly = !editable;
             _stopSteam.Enabled = editable;
             _launchAfter.Enabled = editable;
+        }
+
+        /// <summary>SteamID64 必须 17 位数字；留空表示不启用账号切换。</summary>
+        private bool ValidAccountId(string text, string which)
+        {
+            string value = (text ?? string.Empty).Trim();
+            if (value.Length == 0) return true;
+            if (value.Length == 17)
+            {
+                bool digits = true;
+                for (int i = 0; i < value.Length; i++)
+                {
+                    if (value[i] < '0' || value[i] > '9') { digits = false; break; }
+                }
+                if (digits) return true;
+            }
+            MessageBox.Show(
+                which + " SteamID64 必须是 17 位数字（例如 76561199588502456），现在是“" + value + "”。",
+                "账号格式不对", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
         }
 
         private void SaveAll()
@@ -246,6 +293,7 @@ namespace SteamToolbox.UI.Pages
                 return;
             }
             bool dataRootChanged = !string.Equals(dataRoot, s.DataRoot, StringComparison.OrdinalIgnoreCase);
+            if (!ValidAccountId(_smallId.Text, "小号") || !ValidAccountId(_bigId.Text, "大号")) return;
             var pending = new AppSettings
             {
                 SteamRoot = steamRoot, DataRoot = dataRoot, BackupRoot = backupRoot,
@@ -254,6 +302,7 @@ namespace SteamToolbox.UI.Pages
                 SteamToolsExe = _steamToolsExe.Text.Trim(),
                 OstSourceRoot = _ostSource.Text.Trim(),
                 SmallAccountId = _smallId.Text.Trim(),
+                BigAccountId = _bigId.Text.Trim(),
                 StopSteamBeforeSwitch = _stopSteam.Checked,
                 LaunchAfterSwitch = _launchAfter.Checked
             };
@@ -271,6 +320,7 @@ namespace SteamToolbox.UI.Pages
             s.SteamToolsExe = _steamToolsExe.Text.Trim();
             s.OstSourceRoot = _ostSource.Text.Trim();
             s.SmallAccountId = _smallId.Text.Trim();
+            s.BigAccountId = _bigId.Text.Trim();
             s.StopSteamBeforeSwitch = _stopSteam.Checked;
             s.LaunchAfterSwitch = _launchAfter.Checked;
             // 数据根可能已改变：期望 profile 必须从新的 state.json 重新读取，不能沿用旧根的值。
