@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using SteamToolbox.Core;
+using SteamToolbox.Core.Diag;
 using SteamToolbox.Data;
 
 namespace SteamToolbox.SelfTest
@@ -22,6 +23,7 @@ namespace SteamToolbox.SelfTest
             NotApplicableNotPending();
             RedactionRules();
             MockSampleShape();
+            KernelFileProbeChecks();
             SettingsDefaults();
 
             Console.WriteLine();
@@ -162,6 +164,34 @@ namespace SteamToolbox.SelfTest
             Check("慢项完成后仍为 L4", after.Level == VerdictLevel.L4);
             Check("虚构样本含 1 项偏离", after.Deviations == 1);
             Check("虚构样本保留 1 项未知（只读不写探测）", after.UnknownIds.Count == 1);
+        }
+
+        private static void KernelFileProbeChecks()
+        {
+            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+
+            var present = KernelFileProbe.ProbeK1(Path.Combine(fixtures, "k1-present"));
+            Check("K1 项元数据对齐 STATES", present.Id == "K1" && present.Key
+                && present.Name == "根目录注入器 XInput1_4.dll" && present.Group == "内核二进制");
+            Check("K1 不携带期望值", !present.Expected.HasValue);
+            Check("K1 文件存在 -> Present", present.Result == CheckResult.Present);
+            Check("K1 文件存在 -> Verified", present.Evi == Evidence.Verified);
+            Check("K1 存在依据含文件名与大小", present.Basis.Contains("XInput1_4.dll") && present.Basis.Contains("字节"));
+
+            var absent = KernelFileProbe.ProbeK1(Path.Combine(fixtures, "k1-absent"));
+            Check("K1 文件不存在 -> Absent", absent.Result == CheckResult.Absent);
+            Check("K1 文件不存在 -> Verified", absent.Evi == Evidence.Verified);
+            Check("K1 不存在依据含文件名", absent.Basis.Contains("XInput1_4.dll") && absent.Basis.Contains("不存在"));
+
+            var directory = KernelFileProbe.ProbeK1(Path.Combine(fixtures, "k1-directory"));
+            Check("K1 同名目录 -> Unknown", directory.Result == CheckResult.Unknown);
+            Check("K1 同名目录 -> 证据 Unknown", directory.Evi == Evidence.Unknown);
+            Check("K1 同名目录依据说明原因", directory.Basis.Contains("目录"));
+
+            var missingRoot = KernelFileProbe.ProbeK1(Path.Combine(fixtures, "k1-missing-root"));
+            Check("K1 根目录缺失 -> Unknown（不与不存在混淆）", missingRoot.Result == CheckResult.Unknown);
+            Check("K1 根目录缺失 -> 证据 Unknown", missingRoot.Evi == Evidence.Unknown);
+            Check("K1 根目录缺失依据说明路径问题", missingRoot.Basis.Contains("根目录不存在"));
         }
 
         private static void SettingsDefaults()
