@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Text;
@@ -9,13 +10,29 @@ using SteamToolbox.Core.Write;
 namespace SteamToolbox.UI
 {
     /// <summary>
-    /// 切换计划与执行。计划始终先展示；模拟目录执行整份动作表，
-    /// 真实目录需要在设置里确认路径后再单独确认一次，执行器仍然逐步校验、
-    /// 失败按逆序回滚。
+    /// 切换计划与执行。动作表放进可滚动列表，底部按钮固定在窗口里，
+    /// 再长的计划也点得到；确认改成窗口内的两步（先「执行」，再「确认开始」），
+    /// 不再弹一个塞满几十行的消息框。
     /// </summary>
     public sealed class SwitchPreviewForm : Form
     {
         public bool ExecutionAttempted { get; private set; }
+
+        private readonly SwitchPlan _plan;
+        private readonly SwitchOperationPlan _operations;
+        private readonly bool _simulation;
+        private readonly string _steamRoot;
+        private readonly string _dataRoot;
+        private readonly string _backupRoot;
+        private readonly string _ostSourceRoot;
+        private readonly SwitchRealOptions _realOptions;
+
+        private FlatButton _execute;
+        private FlatButton _close;
+        private Label _hint;
+        private Label _resultHead;
+        private TextBox _resultBox;
+        private bool _armed;
 
         public SwitchPreviewForm(
             SwitchPlan plan,
@@ -26,36 +43,133 @@ namespace SteamToolbox.UI
             string ostSourceRoot,
             SwitchRealOptions realOptions)
         {
+            _plan = plan;
+            _simulation = simulation;
+            _steamRoot = steamRoot;
+            _dataRoot = dataRoot;
+            _backupRoot = backupRoot;
+            _ostSourceRoot = ostSourceRoot;
+            _realOptions = realOptions;
+
             Text = "环境切换 — " + (plan == null ? "无计划" : plan.DisplayName)
                 + (simulation ? "（模拟目录）" : "（真实目录）");
             BackColor = Theme.Bg;
             Font = Theme.Body;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(880, 640);
-            MinimumSize = new Size(680, 460);
             MinimizeBox = false;
             MaximizeBox = false;
             ShowInTaskbar = false;
 
             // 逐文件动作表由解析器给出，展示的是执行器真正会做的事；
             // 解析只探测存在性与 lua→manifest 白名单，不写任何文件。
-            SwitchOperationPlan operations = null;
             if (plan != null)
             {
                 try
                 {
-                    operations = SwitchOperationPlanner.Build(
-                        plan.Preset, steamRoot, ostSourceRoot);
+                    _operations = SwitchOperationPlanner.Build(plan.Preset, steamRoot, ostSourceRoot);
                 }
                 catch (Exception)
                 {
-                    operations = null;
+                    _operations = null;
                 }
             }
 
-            var body = new TextBox
+            int stepCount = _operations == null ? 0 : _operations.Operations.Count;
+            Rectangle work = Screen.FromControl(this).WorkingArea;
+            ClientSize = new Size(
+                Math.Min(900, Math.Max(700, work.Width - 160)),
+                Math.Min(720, Math.Max(480, work.Height - 120)));
+            MinimumSize = new Size(680, 420);
+
+            var root = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 6,
+                Padding = new Padding(16, 12, 16, 12),
+                BackColor = Theme.Bg
+            };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56f));
+
+            var head = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Font = Theme.H2,
+                ForeColor = Theme.Text,
+                Margin = new Padding(0, 0, 0, 6),
+                Text = (simulation ? "模拟目录执行：" : "真实目录执行：")
+                    + (plan == null ? "没有可切换的方案" : plan.DisplayName)
+                    + "\r\n目标目录：" + (string.IsNullOrWhiteSpace(steamRoot) ? "未选择" : steamRoot)
+            };
+
+            var summary = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                MaximumSize = new Size(ClientSize.Width - 60, 0),
+                ForeColor = Theme.TextSub,
+                Margin = new Padding(0, 0, 0, 8),
+                Text = ScopeText(plan == null ? SwitchPreset.Main : plan.Preset)
+                    + BuildActionSummary(plan, simulation, realOptions)
+            };
+
+            var stepHead = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ForeColor = Theme.TextSub,
+                Margin = new Padding(0, 4, 0, 2),
+                Text = "下面这一份动作表是按你磁盘上的实际文件算出来的，共 " + stepCount + " 步；执行器就照它做。"
+            };
+
+            // 长路径必须能换行看全，所以用可换行的只读文本框而不是列表框
+            var steps = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                WordWrap = true,
+                ScrollBars = ScrollBars.Vertical,
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = Theme.Mono,
+                BackColor = Theme.Card,
+                ForeColor = Theme.Text,
+                Margin = new Padding(0, 0, 0, 6),
+                Text = FillSteps(_operations)
+            };
+            steps.SelectionStart = 0;
+
+            var tail = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                MaximumSize = new Size(ClientSize.Width - 60, 0),
+                ForeColor = Theme.TextSub,
+                Margin = new Padding(0, 0, 0, 4),
+                Text = BuildTail(_operations)
+            };
+            tail.Visible = tail.Text.Length > 0;
+
+            _resultHead = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                ForeColor = Theme.TextSub,
+                Margin = new Padding(0, 0, 0, 2),
+                Visible = false
+            };
+
+            _resultBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Height = 96,
                 Multiline = true,
                 ReadOnly = true,
                 WordWrap = true,
@@ -64,243 +178,270 @@ namespace SteamToolbox.UI
                 BackColor = Theme.Card,
                 ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle,
-                Text = "环境切换 — " + (plan == null ? "无计划" : plan.DisplayName)
-                    + "\r\n目标目录：" + (string.IsNullOrWhiteSpace(steamRoot) ? "未选择" : steamRoot)
-                    + BuildOperationSummary(operations)
-                    + BuildActionSummary(plan, simulation, steamRoot, realOptions)
+                Margin = new Padding(0, 0, 0, 6),
+                Visible = false
             };
 
-            bool hasPlan = plan != null && operations != null;
+            var resultWrap = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Height = 120,
+                Margin = new Padding(0),
+                Visible = false
+            };
+            resultWrap.Controls.Add(_resultBox);
+            resultWrap.Controls.Add(_resultHead);
+            _resultBox.Dock = DockStyle.Fill;
+            _resultHead.Dock = DockStyle.Top;
+
+            var bottom = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0),
+                BackColor = Theme.Bg
+            };
+
+            bool hasPlan = plan != null && _operations != null;
             bool canExecute = hasPlan
-                && !operations.HasConflicts
+                && !_operations.HasConflicts
                 && (simulation
                     ? SimulationRootGuard.IsMarked(steamRoot)
                     : realOptions != null && File.Exists(Path.Combine(steamRoot ?? string.Empty, "steam.exe")));
 
-            var bottom = new Panel
-            {
-                Dock = DockStyle.Bottom,
-                Height = 52,
-                Padding = new Padding(0, 8, 0, 0),
-                BackColor = Theme.Bg
-            };
-
-            var close = new FlatButton
+            _close = new FlatButton
             {
                 Text = "关闭",
-                Width = 88,
+                Width = 96,
                 DialogResult = DialogResult.OK
             };
-            close.Dock = DockStyle.Right;
+            _close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _close.Location = new Point(0, 8);
 
-            var execute = new FlatButton
+            _execute = new FlatButton
             {
-                Text = simulation ? "在模拟目录执行整个计划" : "执行切换（真实目录）",
-                Width = 210,
-                Dock = DockStyle.Left,
+                Text = canExecute
+                    ? (simulation ? "在模拟目录执行整个计划" : "执行切换…")
+                    : "无法执行",
+                Width = 240,
                 Enabled = canExecute
             };
+            _execute.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            _execute.Location = new Point(0, 8);
 
-            var hint = new Label
+            _hint = new Label
             {
-                Dock = DockStyle.Fill,
-                Text = BuildHint(operations, simulation, canExecute, realOptions),
-                Font = Theme.Sub(string.Empty).Font,
+                Dock = DockStyle.None,
+                AutoSize = false,
                 ForeColor = Theme.TextSub,
                 TextAlign = ContentAlignment.MiddleLeft,
-                AutoSize = false
+                Text = BuildHint(_operations, simulation, canExecute, realOptions),
+                Location = new Point(252, 8),
+                Height = 36
             };
 
-            execute.Click += delegate
+            bottom.Controls.Add(_hint);
+            bottom.Controls.Add(_execute);
+            bottom.Controls.Add(_close);
+            bottom.Resize += delegate
             {
-                SwitchPreset preset = plan.Preset;
-                string confirm = BuildConfirmText(preset, plan, operations, simulation,
-                    steamRoot, backupRoot, realOptions);
-                if (MessageBox.Show(this, confirm,
-                    simulation ? "确认模拟执行" : "确认在真实目录执行切换",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                    return;
-
-                ExecutionAttempted = true;
-                execute.Enabled = false;
-                Cursor = Cursors.WaitCursor;
-                SwitchExecutionResult result;
-                try
-                {
-                    result = SwitchPresetExecutor.Execute(
-                        preset, steamRoot, dataRoot, backupRoot, ostSourceRoot, simulation, realOptions);
-                }
-                finally
-                {
-                    Cursor = Cursors.Default;
-                }
-
-                body.Text += (simulation ? "\r\n\r\n本次模拟执行：\r\n" : "\r\n\r\n本次真实切换：\r\n")
-                    + result.Status + "：" + result.Message
-                    + "\r\n动作：执行 " + result.StepsExecuted + " 步 · 跳过 " + result.StepsSkipped + " 项"
-                    + (string.IsNullOrEmpty(result.SnapshotId)
-                        ? string.Empty
-                        : "\r\n快照 ID：" + result.SnapshotId)
-                    + (string.IsNullOrEmpty(result.TransactionId)
-                        ? string.Empty
-                        : "\r\n事务 ID：" + result.TransactionId)
-                    + (result.SafeHalt
-                        ? "\r\n\r\n已进入 SAFE_HALT：请保留事务目录现场，不要继续任何写操作。"
-                        : string.Empty);
-                body.SelectionStart = body.TextLength;
-                body.ScrollToCaret();
-
-                if (result.Status == SwitchExecutionStatus.Committed)
-                {
-                    execute.Text = simulation ? "模拟执行已完成" : "切换已完成";
-                    execute.Enabled = false;
-                }
-                else
-                {
-                    execute.Enabled = true;
-                }
+                _close.Left = Math.Max(0, bottom.Width - _close.Width);
+                _hint.Width = Math.Max(120, _close.Left - _execute.Right - 24);
             };
 
-            bottom.Controls.Add(hint);
-            bottom.Controls.Add(execute);
-            bottom.Controls.Add(close);
+            _execute.Click += delegate { OnExecuteClicked(); };
 
-            AcceptButton = close;
-            CancelButton = close;
+            root.Controls.Add(head, 0, 0);
+            root.Controls.Add(summary, 0, 1);
+            root.Controls.Add(tail, 0, 3);
+            root.Controls.Add(resultWrap, 0, 4);
+            root.Controls.Add(bottom, 0, 5);
 
-            Controls.Add(body);
-            Controls.Add(bottom);
-            ActiveControl = close;
+            // 动作表上方钉一行说明，列表自己滚动，窗口再矮也点得到底部按钮
+            var stepWrap = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+            stepWrap.Controls.Add(steps);
+            stepWrap.Controls.Add(stepHead);
+            steps.Dock = DockStyle.Fill;
+            stepHead.Dock = DockStyle.Top;
+            root.Controls.Add(stepWrap, 0, 2);
+
+            AcceptButton = _close;
+            CancelButton = _close;
+
+            Controls.Add(root);
+            ActiveControl = _close;
+
+            summary.MaximumSize = new Size(ClientSize.Width - 60, 0);
+            tail.MaximumSize = new Size(ClientSize.Width - 60, 0);
+        }
+
+        private void OnExecuteClicked()
+        {
+            if (_plan == null || _operations == null) return;
+
+            // 两步确认：第一次只是把"真的要做什么"钉在按钮旁边，第二次才动手。
+            if (!_armed)
+            {
+                _armed = true;
+                _execute.Text = _simulation ? "确认：开始模拟执行" : "确认：现在真的开始切换";
+                _hint.ForeColor = Theme.Bad;
+                _hint.Text = BuildShortConfirm(_plan.Preset, _operations, _simulation, _realOptions);
+                return;
+            }
+
+            _armed = false;
+            ExecutionAttempted = true;
+            _execute.Enabled = false;
+            _execute.Text = "正在执行…";
+            _hint.ForeColor = Theme.TextSub;
+            _hint.Text = "正在按动作表逐步执行并校验，请不要关窗口。";
+            Cursor = Cursors.WaitCursor;
+            Application.DoEvents();
+
+            SwitchExecutionResult result;
+            try
+            {
+                result = SwitchPresetExecutor.Execute(
+                    _plan.Preset, _steamRoot, _dataRoot, _backupRoot, _ostSourceRoot, _simulation, _realOptions);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+
+            var text = new StringBuilder();
+            text.Append(result.Status).Append("：").Append(result.Message)
+                .Append("\r\n动作：执行 ").Append(result.StepsExecuted).Append(" 步 · 跳过 ").Append(result.StepsSkipped).Append(" 项");
+            if (!string.IsNullOrEmpty(result.SnapshotId)) text.Append("\r\n快照 ID：").Append(result.SnapshotId);
+            if (!string.IsNullOrEmpty(result.TransactionId)) text.Append("\r\n事务 ID：").Append(result.TransactionId);
+            if (result.SafeHalt)
+                text.Append("\r\n\r\n已进入 SAFE_HALT：请保留事务目录现场，不要继续任何写操作。");
+
+            _resultHead.Text = _simulation ? "本次模拟执行结果：" : "本次真实切换结果：";
+            _resultHead.Visible = true;
+            _resultBox.Text = text.ToString();
+            _resultBox.Visible = true;
+            _resultBox.Parent.Visible = true;
+
+            _hint.ForeColor = result.Status == SwitchExecutionStatus.Committed ? Theme.Ok : Theme.Bad;
+            _hint.Text = result.Status == SwitchExecutionStatus.Committed
+                ? (_simulation ? "模拟执行完成。" : "切换完成。")
+                : "没有切成功，原因见下面的结果。";
+
+            if (result.Status == SwitchExecutionStatus.Committed)
+            {
+                _execute.Text = _simulation ? "模拟执行已完成" : "切换已完成";
+                _execute.Enabled = false;
+            }
+            else
+            {
+                _execute.Text = "重试执行…";
+                _execute.Enabled = true;
+            }
+        }
+
+        private static string FillSteps(SwitchOperationPlan operations)
+        {
+            var text = new StringBuilder();
+            if (operations == null)
+                return "解析失败，未生成动作表。";
+            if (operations.Operations.Count == 0)
+            {
+                text.Append("没有可执行动作：这些文件现在都已经在该模式该在的位置。\r\n")
+                    .Append("如果你预期它应该搬文件，先确认设置页的 Steam 目录指向真正的安装目录。");
+                return text.ToString();
+            }
+            for (int i = 0; i < operations.Operations.Count; i++)
+            {
+                SwitchOperation operation = operations.Operations[i];
+                if (i > 0) text.Append("\r\n");
+                text.Append((i + 1).ToString().PadLeft(3)).Append(". ").Append(operation.Text);
+            }
+            return text.ToString();
+        }
+
+        private static string BuildTail(SwitchOperationPlan operations)
+        {
+            if (operations == null) return string.Empty;
+            var text = new StringBuilder();
+            if (operations.Skipped.Count > 0)
+            {
+                text.Append("按计划跳过 ").Append(operations.Skipped.Count).Append(" 项：");
+                int shown = 0;
+                for (int i = 0; i < operations.Skipped.Count && shown < 4; i++, shown++)
+                {
+                    text.Append("\r\n· [").Append(operations.Skipped[i].Area)
+                        .Append("] ").Append(operations.Skipped[i].Reason);
+                }
+                if (operations.Skipped.Count > shown)
+                    text.Append("\r\n· 其余 ").Append(operations.Skipped.Count - shown).Append(" 项见「环境诊断」与操作日志。");
+            }
+
+            if (operations.HasConflicts)
+            {
+                if (text.Length > 0) text.Append("\r\n");
+                text.Append("阻断项（存在即拒绝执行）：");
+                for (int i = 0; i < operations.Conflicts.Count; i++)
+                    text.Append("\r\n× ").Append(operations.Conflicts[i]);
+            }
+            return text.ToString();
+        }
+
+        /// <summary>两步确认时贴在按钮旁边的短句：只说会造成什么后果，不重复动作表。</summary>
+        private static string BuildShortConfirm(
+            SwitchPreset preset, SwitchOperationPlan operations, bool simulation, SwitchRealOptions realOptions)
+        {
+            if (simulation)
+                return "会写 " + operations.Operations.Count + " 步到模拟目录并逐条校验；不会碰进程与 config.vdf。再点一次开始。";
+
+            var text = new StringBuilder();
+            text.Append("会写 ").Append(operations.Operations.Count).Append(" 步：");
+            text.Append(realOptions.StopSteamFirst ? "先结束 Steam 进程；" : "Steam 在跑就直接拒绝；");
+            text.Append(preset == SwitchPreset.Main
+                ? "保存小号快照并摘掉 config.vdf 里的假入库钥匙；"
+                : preset == SwitchPreset.AltSt
+                    ? "用小号快照覆盖 config.vdf 并规整 lua；"
+                    : "不动 config.vdf；");
+            text.Append(realOptions.LaunchAfterSwitch
+                ? "完成后启动" + (preset == SwitchPreset.AltSt ? " SteamTools.exe。" : " steam.exe。")
+                : "完成后不启动程序。");
+            text.Append("再点一次开始。");
+            return text.ToString();
         }
 
         private static string BuildHint(
             SwitchOperationPlan operations, bool simulation, bool canExecute, SwitchRealOptions realOptions)
         {
             if (operations != null && operations.HasConflicts)
-                return "计划存在阻断项，执行器会在写入前拒绝；上面已列出原因。";
+                return "计划有阻断项，执行器会在写入前拒绝；原因见列表下方。";
             if (canExecute)
                 return simulation
-                    ? "会先创建并校验 config 目录级快照，再逐步执行、逐步校验。"
-                    : "会先结束 Steam 进程并创建快照，再逐步执行、逐步校验；失败按逆序回滚。";
+                    ? "会先快照再逐步执行、逐步校验。"
+                    : "会先结束 Steam 并快照，再逐步执行；失败按逆序回滚。";
             if (!simulation && realOptions == null)
-                return "未提供真实执行参数；只在设置页保存路径后才能真实切换。";
+                return "没有真实执行参数；先在设置页保存路径。";
             if (!simulation)
-                return "该目录没有 steam.exe；请到设置页选择正确的 Steam 目录。";
+                return "这个目录没有 steam.exe；到设置页选对 Steam 目录再试。";
             return "当前目录不是带标记的模拟目录；只显示计划。";
         }
 
-        private static string BuildConfirmText(
-            SwitchPreset preset,
-            SwitchPlan plan,
-            SwitchOperationPlan operations,
-            bool simulation,
-            string steamRoot,
-            string backupRoot,
-            SwitchRealOptions realOptions)
-        {
-            var text = new StringBuilder();
-            text.Append(simulation ? "本次只在已标记的模拟目录执行 " : "本次在真实 Steam 目录执行 ")
-                .Append(plan.DisplayName).Append(" 的整份动作表。\r\n\r\n")
-                .Append(ScopeText(preset)).Append("\r\n\r\n")
-                .Append("共 ").Append(operations.Operations.Count).Append(" 步：\r\n");
-            for (int i = 0; i < operations.Operations.Count; i++)
-            {
-                text.Append("  ").Append(i + 1).Append(". ")
-                    .Append(operations.Operations[i].Text).Append("\r\n");
-            }
-
-            text.Append("\r\n目标目录：").Append(steamRoot).Append("\r\n")
-                .Append("快照目录：").Append(backupRoot).Append("\r\n")
-                .Append("\r\n会先创建并校验 config 目录级快照，再逐步执行并校验哈希；任一步失败按逆序回滚。\r\n");
-
-            if (simulation)
-            {
-                text.Append("不会结束或启动任何进程，也不写 config.vdf。\r\n");
-            }
-            else
-            {
-                text.Append(realOptions.StopSteamFirst
-                        ? "会先结束 steam / steamwebhelper / SteamTools 进程（最多等 5 秒）。\r\n"
-                        : "不会自动结束进程；若 Steam 正在运行，执行器会直接拒绝。\r\n")
-                    .Append("会按脚本同等逻辑处理 config.vdf：")
-                    .Append(preset == SwitchPreset.Main
-                        ? "保存小号配置快照并摘除假入库钥匙；\r\n"
-                        : preset == SwitchPreset.AltSt
-                            ? "用小号配置快照覆盖 config.vdf，并规整 stplug-in 下的 lua；\r\n"
-                            : "不修改 config.vdf；\r\n")
-                    .Append(realOptions.LaunchAfterSwitch
-                        ? "完成后会启动" + (preset == SwitchPreset.AltSt ? " SteamTools.exe。\r\n" : " steam.exe。\r\n")
-                        : "完成后不启动任何程序。\r\n");
-            }
-
-            text.Append("\r\n继续？");
-            return text.ToString();
-        }
-
         private static string BuildActionSummary(
-            SwitchPlan plan, bool simulation, string steamRoot, SwitchRealOptions realOptions)
+            SwitchPlan plan, bool simulation, SwitchRealOptions realOptions)
         {
             if (plan == null) return string.Empty;
             var text = new StringBuilder();
-            text.Append("\r\n\r\n执行范围：")
-                .Append(simulation ? "模拟目录可执行整份动作表" : "真实目录可执行整份动作表（逐次确认）");
+            text.Append("\r\n").Append(simulation ? "范围：模拟目录可执行整份动作表" : "范围：真实目录，确认后立即动手");
             if (!simulation && realOptions != null)
             {
-                text.Append("\r\n真实执行：")
+                text.Append(" · ")
                     .Append(realOptions.StopSteamFirst ? "自动结束 Steam 进程" : "不结束进程（运行中即拒绝）")
                     .Append(" · ")
                     .Append(realOptions.LaunchAfterSwitch ? "完成后启动对应程序" : "完成后不启动");
-                text.Append("\r\nSteamTools.exe：")
-                    .Append(string.IsNullOrWhiteSpace(realOptions.SteamToolsExe)
-                        ? "未设置（小号模式将无法启动 SteamTools）"
-                        : realOptions.SteamToolsExe);
-                text.Append("\r\n小号 SteamID64：")
-                    .Append(string.IsNullOrWhiteSpace(realOptions.SmallAccountId)
-                        ? "未设置（大号模式会无条件保存快照）"
-                        : realOptions.SmallAccountId);
+                if (plan.Preset == SwitchPreset.AltSt)
+                    text.Append("\r\nSteamTools.exe：")
+                        .Append(string.IsNullOrWhiteSpace(realOptions.SteamToolsExe)
+                            ? "未设置（小号 ST 切完不会自动启动）"
+                            : realOptions.SteamToolsExe);
             }
-            return text.ToString();
-        }
-
-        private static string BuildOperationSummary(SwitchOperationPlan operations)
-        {
-            if (operations == null) return "\r\n\r\n逐文件动作：解析失败，未生成动作表。";
-            var text = new StringBuilder();
-            text.Append("\r\n\r\n逐文件动作（执行器实际会做的，共 ")
-                .Append(operations.Operations.Count).Append(" 步）：");
-            for (int i = 0; i < operations.Operations.Count; i++)
-            {
-                SwitchOperation operation = operations.Operations[i];
-                text.Append("\r\n  ").Append(operation.Index + 1).Append(". ")
-                    .Append(operation.Text);
-            }
-            if (operations.Operations.Count == 0)
-            {
-                text.Append("\r\n  （没有可执行动作）")
-                    .Append("\r\n  0 步 = 这些文件现在都已经在该模式该在的位置。")
-                    .Append("\r\n  如果你预期它应该搬文件，先确认设置页的 Steam 目录指向真正的安装目录。");
-            }
-
-            if (operations.Skipped.Count > 0)
-            {
-                text.Append("\r\n\r\n按计划跳过：");
-                for (int i = 0; i < operations.Skipped.Count; i++)
-                {
-                    text.Append("\r\n  · [").Append(operations.Skipped[i].Area)
-                        .Append("] ").Append(operations.Skipped[i].Reason);
-                }
-            }
-
-            if (operations.HasConflicts)
-            {
-                text.Append("\r\n\r\n阻断项（存在即拒绝执行）：");
-                for (int i = 0; i < operations.Conflicts.Count; i++)
-                    text.Append("\r\n  × ").Append(operations.Conflicts[i]);
-            }
-
-            if (operations.SteamRoot != null)
-                text.Append("\r\n\r\n动作目标是上面显示的 Steam 根目录；下面的路径均为相对路径。");
             return text.ToString();
         }
 
