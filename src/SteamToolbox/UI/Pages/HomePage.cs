@@ -57,7 +57,6 @@ namespace SteamToolbox.UI.Pages
                 BackColor = Theme.Bg
             };
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            _stack = stack;
 
             stack.Controls.Add(Theme.Title("首页"));
             stack.Controls.Add(Theme.Sub("先看下面这一张卡：它直接告诉你现在能不能安全登大号。"));
@@ -69,42 +68,6 @@ namespace SteamToolbox.UI.Pages
             stack.Controls.Add(RecentCard());
 
             Controls.Add(stack);
-        }
-
-        private TableLayoutPanel _stack;
-
-        protected override void OnResize(EventArgs e)
-        {
-            base.OnResize(e);
-            FitCards();
-        }
-
-        /// <summary>卡片宽度跟着窗口走。卡里的正文是自动换行的长文本，宽度不限死就会被右边裁掉。</summary>
-        private void FitCards()
-        {
-            if (_stack == null) return;
-
-            int avail = Math.Max(420, Width - _stack.Margin.Horizontal - 2);
-            _stack.MaximumSize = new Size(avail, 0);
-            _stack.Width = avail;
-
-            foreach (Control card in _stack.Controls)
-            {
-                int w = Math.Max(400, avail - card.Margin.Horizontal);
-                card.MaximumSize = new Size(w, 0);
-                card.Width = w;
-            }
-
-            RefreshStateWrap(avail);
-        }
-
-        private void RefreshStateWrap(int avail)
-        {
-            int w = Math.Max(320, avail - 56);
-            var size = new Size(w, 0);
-            _stateDetail.MaximumSize = size;
-            _stateAdvice.MaximumSize = size;
-            _stateEvidence.MaximumSize = size;
         }
 
         /// <summary>
