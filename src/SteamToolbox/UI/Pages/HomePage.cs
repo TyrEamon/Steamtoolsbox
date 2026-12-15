@@ -56,7 +56,7 @@ namespace SteamToolbox.UI.Pages
         {
             var p = Card("当前环境");
             AddField(p, "期望 profile", _envProfile);
-            AddField(p, "当前账号", _envAccount);
+            AddField(p, "账号记录", _envAccount);
             AddField(p, "加载状态", _envLoaded);
             AddField(p, "内核状态", _envKernel);
             return p;
@@ -116,7 +116,7 @@ namespace SteamToolbox.UI.Pages
         public override void RefreshView()
         {
             _envProfile.Text = _v.ProfileName ?? "（未设置）";
-            _envAccount.Text = "当前身份未知（身份探测尚未接入）";
+            _envAccount.Text = _v.AccountCandidateSummary(Find("A1"));
             _envLoaded.Text = _v.LoadedModuleSummary(Find("E1"));
 
             var k1 = Find("K1");

@@ -7,7 +7,7 @@ using System.Text;
 namespace SteamToolbox.Core.Diag
 {
     /// <summary>
-    /// C1/C4/A3 的只读配置探测。只读取传入根目录下的 config 文件，不解析外部引用。
+    /// C1/C4/A1/A3 的只读配置探测。只读取传入根目录下的 config 文件，不解析外部引用。
     /// </summary>
     public static class ConfigFileProbe
     {
@@ -16,6 +16,8 @@ namespace SteamToolbox.Core.Diag
         public const string C1ItemName = "config.vdf 可解析（VDF 语法）";
         public const string C4ItemId = "C4";
         public const string C4ItemName = "loginusers.vdf 账号记录数";
+        public const string A1ItemId = "A1";
+        public const string A1ItemName = "当前登录身份（SteamID / 账号名）";
         public const string A3ItemId = "A3";
         public const string A3ItemName = "最近登录时间";
 
@@ -32,6 +34,91 @@ namespace SteamToolbox.Core.Diag
         public static CheckItem ProbeC4(string steamRoot)
         {
             return Probe(steamRoot, LoginUsersRelative, true, C4ItemId, C4ItemName);
+        }
+
+        /// <summary>
+        /// A1：只判断是否存在唯一的“最近记录身份候选”，不返回账号名、SteamID、原值或路径。
+        /// 即使 MostRecent 与 Timestamp 都有效，这里也只能给出 Inferred，不能证明当前会话身份。
+        /// </summary>
+        public static CheckItem ProbeA1(string steamRoot)
+        {
+            var item = new CheckItem(A1ItemId, A1ItemName, AccountGroup, false);
+            item.App = Applicability.Applicable;
+            item.Expected = null;
+            item.Evi = Evidence.Unknown;
+
+            VdfReadResult result = ReadFile(steamRoot, LoginUsersRelative);
+            switch (result.Status)
+            {
+                case VdfReadStatus.Ok:
+                    if (result.UsersShapeInvalid)
+                    {
+                        Unknown(item, "users 结构无法识别");
+                    }
+                    else if (!result.UsersFound || result.UserCount == 0)
+                    {
+                        Inferred(item, CheckResult.Absent, "没有可用的账号记录");
+                    }
+                    else if (result.MostRecentShapeInvalid)
+                    {
+                        Unknown(item, "最近记录标识无法识别");
+                    }
+                    else if (result.MostRecentAccountCount > 1)
+                    {
+                        Unknown(item, "最近记录身份候选不唯一");
+                    }
+                    else if (result.MostRecentAccountCount == 1)
+                    {
+                        if (result.MostRecentWithoutTimestamp)
+                        {
+                            Unknown(item, "最近记录候选缺少有效时间");
+                        }
+                        else
+                        {
+                            Inferred(item, CheckResult.Present,
+                                "存在最近记录中的身份候选；不能证明当前会话身份");
+                        }
+                    }
+                    else if (!result.MostRecentFound)
+                    {
+                        Unknown(item, "没有最近记录标识");
+                    }
+                    else
+                    {
+                        Inferred(item, CheckResult.Absent, "没有可用的最近记录身份候选");
+                    }
+                    break;
+
+                case VdfReadStatus.Missing:
+                    Unknown(item, "loginusers.vdf 不存在");
+                    break;
+
+                case VdfReadStatus.Malformed:
+                    Unknown(item, "loginusers.vdf 语法损坏");
+                    break;
+
+                case VdfReadStatus.Unsupported:
+                    Unknown(item, "未支持指令（#base/#include/条件）");
+                    break;
+
+                case VdfReadStatus.TooLarge:
+                    Unknown(item, "文件超过读取上限");
+                    break;
+
+                case VdfReadStatus.TooDeep:
+                    Unknown(item, "嵌套深度超过上限");
+                    break;
+
+                case VdfReadStatus.RootUnavailable:
+                    Unknown(item, "根目录不可用");
+                    break;
+
+                default:
+                    Unknown(item, "读取失败");
+                    break;
+            }
+
+            return item;
         }
 
         /// <summary>
@@ -195,6 +282,13 @@ namespace SteamToolbox.Core.Diag
             }
 
             return item;
+        }
+
+        private static void Inferred(CheckItem item, CheckResult result, string basis)
+        {
+            item.Result = result;
+            item.Evi = Evidence.Inferred;
+            item.Basis = basis;
         }
 
         private static void Verified(CheckItem item, CheckResult result, string basis)

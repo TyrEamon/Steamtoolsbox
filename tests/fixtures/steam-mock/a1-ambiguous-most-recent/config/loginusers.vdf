@@ -1,0 +1,15 @@
+"users"
+{
+    "2001"
+    {
+        "AccountName" "fixture-a1-one"
+        "Timestamp" "1700000000"
+        "MostRecent" "1"
+    }
+    "2002"
+    {
+        "AccountName" "fixture-a1-two"
+        "Timestamp" "1700000100"
+        "MostRecent" "1"
+    }
+}

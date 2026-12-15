@@ -1,0 +1,13 @@
+"users"
+{
+    "3001"
+    {
+        "AccountName" "fixture-a1-missing-time"
+        "MostRecent" "1"
+    }
+    "3002"
+    {
+        "AccountName" "fixture-a1-other-time"
+        "Timestamp" "1700000000"
+    }
+}

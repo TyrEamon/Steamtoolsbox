@@ -61,6 +61,23 @@ namespace SteamToolbox.UI
         }
 
         /// <summary>
+        /// A1 的首页摘要只说明是否存在“最近记录中的身份候选”，不声称当前会话就是该身份。
+        /// </summary>
+        public string AccountCandidateSummary(CheckItem item)
+        {
+            if (item == null) return "未知（尚未诊断）";
+            if (item.App == Applicability.NotApplicable) return "未知（身份候选不可用）";
+            if (item.Result == CheckResult.Pending) return "检测中";
+            if (item.Result == CheckResult.Unknown || item.Evi != Evidence.Inferred)
+                return "未知（最近记录候选无法确认）";
+            if (item.Result == CheckResult.Present)
+                return "存在最近记录候选（推断；未验证当前会话）";
+            if (item.Result == CheckResult.Absent)
+                return "未发现最近记录候选";
+            return "未知（最近记录候选无法确认）";
+        }
+
+        /// <summary>
         /// E1 的首页摘要只回答“已知目标模块是否来自所选根”，不推断整体安全或 E2 一致。
         /// </summary>
         public string LoadedModuleSummary(CheckItem item)

@@ -1,0 +1,14 @@
+"users"
+{
+    "4001"
+    {
+        "AccountName" "fixture-a1-invalid-time"
+        "Timestamp" "not-a-time"
+        "MostRecent" "1"
+    }
+    "4002"
+    {
+        "AccountName" "fixture-a1-other"
+        "Timestamp" "1700000000"
+    }
+}

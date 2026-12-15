@@ -24,6 +24,11 @@ namespace SteamToolbox.Core.Diag
         public bool UsersFound;
         public bool UsersShapeInvalid;
         public long? LatestTimestamp;
+        // A1 只保留聚合事实：不保存账号名、SteamID 或原始键值。
+        public int MostRecentAccountCount;
+        public bool MostRecentFound;
+        public bool MostRecentShapeInvalid;
+        public bool MostRecentWithoutTimestamp;
         public string Reason;
     }
 
@@ -248,6 +253,15 @@ namespace SteamToolbox.Core.Diag
         private bool _usersFound;
         private bool _usersShapeInvalid;
         private long? _latestTimestamp;
+        private int _mostRecentAccountCount;
+        private bool _mostRecentFound;
+        private bool _mostRecentShapeInvalid;
+        private bool _mostRecentWithoutTimestamp;
+        private bool _accountMostRecentSeen;
+        private bool _accountMostRecent;
+        private bool _accountTimestampValid;
+        private bool _accountTimestampSeen;
+        private bool _accountTimestampInvalid;
 
         private VdfParser(TextReader reader, int maxChars)
         {
@@ -266,7 +280,11 @@ namespace SteamToolbox.Core.Diag
                     UserCount = parser._userCount,
                     UsersFound = parser._usersFound,
                     UsersShapeInvalid = parser._usersShapeInvalid,
-                    LatestTimestamp = parser._latestTimestamp
+                    LatestTimestamp = parser._latestTimestamp,
+                    MostRecentAccountCount = parser._mostRecentAccountCount,
+                    MostRecentFound = parser._mostRecentFound,
+                    MostRecentShapeInvalid = parser._mostRecentShapeInvalid,
+                    MostRecentWithoutTimestamp = parser._mostRecentWithoutTimestamp
                 };
             }
             catch (VdfParseException ex)
@@ -360,10 +378,19 @@ namespace SteamToolbox.Core.Diag
             if (value.Kind == VdfTokenKind.OpenBrace)
             {
                 bool numericAccount = IsNumericKey(key);
-                if (numericAccount) _userCount++;
+                if (numericAccount)
+                {
+                    _userCount++;
+                    _accountMostRecentSeen = false;
+                    _accountMostRecent = false;
+                    _accountTimestampValid = false;
+                    _accountTimestampSeen = false;
+                    _accountTimestampInvalid = false;
+                }
                 CheckDepth(depth);
                 ParseEntries(
                     depth + 1, numericAccount ? Context.Account : Context.Normal, true);
+                if (numericAccount) FinishAccount();
                 return;
             }
             throw Malformed("users 条目期望对象或值");
@@ -372,15 +399,65 @@ namespace SteamToolbox.Core.Diag
         private void ParseAccountEntry(int depth, string key)
         {
             VdfToken value = Take();
-            if (key == "Timestamp" && value.Kind == VdfTokenKind.Word)
+            if (key == "Timestamp")
             {
-                long timestamp;
-                if (TryParseUnixTimestamp(value.Text, out timestamp)
-                    && (!_latestTimestamp.HasValue || timestamp > _latestTimestamp.Value))
+                if (_accountTimestampSeen) _accountTimestampInvalid = true;
+                _accountTimestampSeen = true;
+                if (value.Kind == VdfTokenKind.Word)
                 {
-                    _latestTimestamp = timestamp;
+                    long timestamp;
+                    if (TryParseUnixTimestamp(value.Text, out timestamp))
+                    {
+                        _accountTimestampValid = true;
+                        if (!_latestTimestamp.HasValue || timestamp > _latestTimestamp.Value)
+                        {
+                            _latestTimestamp = timestamp;
+                        }
+                    }
+                    else
+                    {
+                        _accountTimestampInvalid = true;
+                    }
+                    return;
                 }
-                return;
+
+                if (value.Kind == VdfTokenKind.OpenBrace)
+                {
+                    _accountTimestampInvalid = true;
+                    CheckDepth(depth);
+                    ParseEntries(depth + 1, Context.Normal, true);
+                    return;
+                }
+                throw Malformed("账号条目期望值或对象");
+            }
+
+            if (key == "MostRecent")
+            {
+                _mostRecentFound = true;
+                if (_accountMostRecentSeen) _mostRecentShapeInvalid = true;
+                _accountMostRecentSeen = true;
+
+                if (value.Kind == VdfTokenKind.Word)
+                {
+                    if (value.Text == "1")
+                    {
+                        _accountMostRecent = true;
+                    }
+                    else if (value.Text != "0")
+                    {
+                        _mostRecentShapeInvalid = true;
+                    }
+                    return;
+                }
+
+                if (value.Kind == VdfTokenKind.OpenBrace)
+                {
+                    _mostRecentShapeInvalid = true;
+                    CheckDepth(depth);
+                    ParseEntries(depth + 1, Context.Normal, true);
+                    return;
+                }
+                throw Malformed("账号条目期望值或对象");
             }
 
             if (value.Kind == VdfTokenKind.Word) return;
@@ -391,6 +468,16 @@ namespace SteamToolbox.Core.Diag
                 return;
             }
             throw Malformed("账号条目期望值或对象");
+        }
+
+        private void FinishAccount()
+        {
+            if (_accountMostRecent)
+            {
+                _mostRecentAccountCount++;
+                if (!_accountTimestampValid || _accountTimestampInvalid)
+                    _mostRecentWithoutTimestamp = true;
+            }
         }
 
         private void ParseValue(int depth)

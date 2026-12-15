@@ -21,7 +21,8 @@ namespace SteamToolbox.Core.Diag
         S1,
         S2,
         S3,
-        A3
+        A3,
+        A1
     }
 
     /// <summary>单个诊断项的静态元数据，不携带任何运行时状态。</summary>
@@ -92,7 +93,7 @@ namespace SteamToolbox.Core.Diag
                 new DiagnosticDefinition("C6", "userdata 下 accountId 目录数", GConfig, false, true, DiagnosticProbeKind.C6),
 
                 // D5 账号态
-                new DiagnosticDefinition("A1", "当前登录身份（SteamID / 账号名）", GAccount, false, false, DiagnosticProbeKind.None),
+                new DiagnosticDefinition("A1", "当前登录身份（SteamID / 账号名）", GAccount, false, false, DiagnosticProbeKind.A1),
                 new DiagnosticDefinition("A2", "当前身份 vs state.json 期望是否一致", GAccount, false, false, DiagnosticProbeKind.None),
                 new DiagnosticDefinition("A3", "最近登录时间", GAccount, false, false, DiagnosticProbeKind.A3),
 
