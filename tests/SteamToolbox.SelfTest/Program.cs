@@ -49,6 +49,7 @@ namespace SteamToolbox.SelfTest
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
             DiagnosticLogChecks();
+            RuntimePermissionChecks.Run();
 
             SortedDictionary<string, FixtureEntry> after = null;
             string afterError = null;
@@ -1016,7 +1017,7 @@ namespace SteamToolbox.SelfTest
             return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
         }
 
-        private static SortedDictionary<string, FixtureEntry> CaptureFixtureTree(string root)
+        internal static SortedDictionary<string, FixtureEntry> CaptureFixtureTree(string root)
         {
             var entries = new SortedDictionary<string, FixtureEntry>(StringComparer.Ordinal);
             AddFixtureEntry(entries, root, ".");
@@ -1062,7 +1063,7 @@ namespace SteamToolbox.SelfTest
             }
         }
 
-        private static string CompareFixtureSnapshots(
+        internal static string CompareFixtureSnapshots(
             SortedDictionary<string, FixtureEntry> before,
             SortedDictionary<string, FixtureEntry> after)
         {
@@ -1182,7 +1183,7 @@ namespace SteamToolbox.SelfTest
             Check("默认备份根跟随数据根", settings.ResolvedBackupRoot == Path.Combine(d, "backups"));
         }
 
-        private sealed class FixtureEntry
+        internal sealed class FixtureEntry
         {
             public bool IsDirectory;
             public long Size;
@@ -1222,12 +1223,12 @@ namespace SteamToolbox.SelfTest
             return count;
         }
 
-        private static void Check(string name, bool ok)
+        internal static void Check(string name, bool ok)
         {
             Check(name, ok, null);
         }
 
-        private static void Check(string name, bool ok, string detail)
+        internal static void Check(string name, bool ok, string detail)
         {
             _total++;
             if (!ok) _failures++;
