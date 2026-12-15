@@ -97,15 +97,16 @@ namespace SteamToolbox.Core.Write
             if (!string.IsNullOrEmpty(extraKey))
                 entry[extraKey] = extraValue;
 
-            byte[] line = Encoding.UTF8.GetBytes(
-                Serialize(entry) + Environment.NewLine);
+            byte[] json = Serialize(entry);
+            byte[] newline = Encoding.UTF8.GetBytes(Environment.NewLine);
             using (var stream = new FileStream(
                 _journalPath,
                 FileMode.Append,
                 FileAccess.Write,
                 FileShare.Read))
             {
-                stream.Write(line, 0, line.Length);
+                stream.Write(json, 0, json.Length);
+                stream.Write(newline, 0, newline.Length);
                 stream.Flush(true);
             }
         }
