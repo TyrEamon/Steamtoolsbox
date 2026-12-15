@@ -176,11 +176,14 @@ namespace SteamToolbox.UI
             }
 
             // 计划在窗体里先展示；真实目录上按逐文件动作执行，模拟目录只做演练。
+            // 点下去立刻变成等待光标：计划是现场扫磁盘算出来的，慢一点也要让用户看见在动
+            Cursor = Cursors.WaitCursor;
             SwitchPlan plan = SwitchPlanBuilder.Build(
                 preset,
                 _settings.SteamRoot,
                 null,
                 new SwitchFileSystemProbe());
+            Cursor = Cursors.Default;
             bool executionAttempted;
             using (var dialog = new SwitchPreviewForm(
                 plan,
