@@ -13,7 +13,7 @@ namespace SteamToolbox.SelfTest
     /// <summary>
     /// 零依赖自检：云端 CI 跑它，任一断言失败即非 0 退出。
     /// 只测纯逻辑（状态模型 / 结论算法 / 脱敏 / 计数 / 路径规则），不触碰真实 Steam 目录；
-    /// K1/K2/K3/C1/C4/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
+    /// K1/K2/K3/C1/C3/C4/C6/Runner 执行前后对 fixture 做内存快照比对，不写回 fixture。
     /// </summary>
     internal static class Program
     {
@@ -45,6 +45,7 @@ namespace SteamToolbox.SelfTest
             K2ProbeChecks();
             K3ProbeChecks();
             ConfigFileProbeChecks();
+            DirectoryCountProbeChecks();
             VdfParserLimitChecks();
             DiagnosticsRunnerChecks();
             DiagnosticLogChecks();
@@ -62,12 +63,13 @@ namespace SteamToolbox.SelfTest
 
             if (beforeError != null || afterError != null)
             {
-                Check("K1/K2/K3/C1/C4/Runner 执行前后 fixture 树不变", false, beforeError ?? afterError);
+                Check("K1/K2/K3/C1/C3/C4/C6/Runner 执行前后 fixture 树不变",
+                    false, beforeError ?? afterError);
             }
             else
             {
                 string diff = CompareFixtureSnapshots(before, after);
-                Check("K1/K2/K3/C1/C4/Runner 执行前后 fixture 树不变", diff == null, diff);
+                Check("K1/K2/K3/C1/C3/C4/C6/Runner 执行前后 fixture 树不变", diff == null, diff);
             }
 
             FixtureSnapshotComparatorChecks();
@@ -680,6 +682,117 @@ namespace SteamToolbox.SelfTest
                 && c4Directory.Basis.Contains("目录"));
         }
 
+        private static void DirectoryCountProbeChecks()
+        {
+            string fixtures = FixtureRoot();
+
+            // 空目录无法用 Git fixture 表达；在仓库外临时根中创建纯虚构空目录验证 0。
+            string emptyRoot = Path.Combine(
+                Path.GetTempPath(), "SteamToolboxCount-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(emptyRoot, "c3-empty", "config", "st-plug-in"));
+            Directory.CreateDirectory(Path.Combine(emptyRoot, "c6-empty", "userdata"));
+            var c3Empty = DirectoryCountProbe.ProbeC3(Path.Combine(emptyRoot, "c3-empty"));
+            Check("C3 空目录 -> Present/Verified/0",
+                c3Empty.Item.Result == CheckResult.Present
+                && c3Empty.Item.Evi == Evidence.Verified
+                && c3Empty.Count == 0);
+            var c6Empty = DirectoryCountProbe.ProbeC6(Path.Combine(emptyRoot, "c6-empty"));
+            Check("C6 空 userdata -> Absent/Verified/0",
+                c6Empty.Item.Result == CheckResult.Absent
+                && c6Empty.Item.Evi == Evidence.Verified
+                && c6Empty.Count == 0);
+
+            var c3Missing = DirectoryCountProbe.ProbeC3(Path.Combine(fixtures, "c3-missing"));
+            Check("C3 目标目录缺失 -> Present/Verified/0",
+                c3Missing.Item.Result == CheckResult.Present
+                && c3Missing.Item.Evi == Evidence.Verified
+                && c3Missing.Count == 0);
+            Check("C3 目标缺失依据只写固定原因与数量",
+                c3Missing.Item.Basis == "目录不存在，条目 0 个");
+
+            var c3Multi = DirectoryCountProbe.ProbeC3(Path.Combine(fixtures, "c3-multi"));
+            Check("C3 文件与子目录均计数 -> 2/Absent",
+                c3Multi.Item.Result == CheckResult.Absent
+                && c3Multi.Item.Evi == Evidence.Verified
+                && c3Multi.Count == 2);
+            Check("C3 多条目依据不输出真实名称",
+                c3Multi.Item.Basis == "目录条目 2 个"
+                && c3Multi.Item.Basis.IndexOf("a.txt", StringComparison.Ordinal) < 0
+                && c3Multi.Item.Basis.IndexOf("sub", StringComparison.Ordinal) < 0);
+
+            var c3TargetFile = DirectoryCountProbe.ProbeC3(
+                Path.Combine(fixtures, "c3-target-file"));
+            Check("C3 同名目标是文件 -> Unknown/Unknown",
+                c3TargetFile.Item.Result == CheckResult.Unknown
+                && c3TargetFile.Item.Evi == Evidence.Unknown
+                && !c3TargetFile.Count.HasValue);
+            Check("C3 同名文件依据说明目录不可用",
+                c3TargetFile.Item.Basis.Contains("不是目录"));
+
+            var c3ConfigFile = DirectoryCountProbe.ProbeC3(
+                Path.Combine(fixtures, "c3-config-file"));
+            Check("C3 config 是文件 -> Unknown",
+                c3ConfigFile.Item.Result == CheckResult.Unknown
+                && c3ConfigFile.Item.Evi == Evidence.Unknown
+                && !c3ConfigFile.Count.HasValue);
+
+            var c3MissingRoot = DirectoryCountProbe.ProbeC3(
+                Path.Combine(fixtures, "c3-missing-root"));
+            Check("C3 Steam 根不可用 -> Unknown",
+                c3MissingRoot.Item.Result == CheckResult.Unknown
+                && c3MissingRoot.Item.Evi == Evidence.Unknown
+                && !c3MissingRoot.Count.HasValue);
+            Check("C3 根不可用依据不伪装成 0",
+                c3MissingRoot.Item.Basis.Contains("根目录不存在"));
+
+            var c3RootFile = DirectoryCountProbe.ProbeC3(
+                Path.Combine(fixtures, "k1-present", "XInput1_4.dll"));
+            Check("C3 Steam 根是文件 -> Unknown",
+                c3RootFile.Item.Result == CheckResult.Unknown
+                && !c3RootFile.Count.HasValue);
+
+            var c6Multi = DirectoryCountProbe.ProbeC6(Path.Combine(fixtures, "c6-multi"));
+            Check("C6 纯数字直接子目录 -> 2/Present",
+                c6Multi.Item.Result == CheckResult.Present
+                && c6Multi.Item.Evi == Evidence.Verified
+                && c6Multi.Count == 2);
+            Check("C6 计数过滤非数字目录与数字文件",
+                c6Multi.Count == 2);
+            Check("C6 依据不输出账号目录名",
+                c6Multi.Item.Basis == "数字账号目录 2 个"
+                && c6Multi.Item.Basis.IndexOf("123", StringComparison.Ordinal) < 0
+                && c6Multi.Item.Basis.IndexOf("456", StringComparison.Ordinal) < 0);
+
+            var c6Missing = DirectoryCountProbe.ProbeC6(Path.Combine(fixtures, "c6-missing"));
+            Check("C6 userdata 明确缺失 -> Absent/Verified/0",
+                c6Missing.Item.Result == CheckResult.Absent
+                && c6Missing.Item.Evi == Evidence.Verified
+                && c6Missing.Count == 0);
+            Check("C6 缺失依据只写数量与固定原因",
+                c6Missing.Item.Basis == "userdata 不存在，数字账号目录 0 个");
+
+            var c6File = DirectoryCountProbe.ProbeC6(Path.Combine(fixtures, "c6-file"));
+            Check("C6 userdata 同名文件 -> Unknown/Unknown",
+                c6File.Item.Result == CheckResult.Unknown
+                && c6File.Item.Evi == Evidence.Unknown
+                && !c6File.Count.HasValue);
+            Check("C6 同名文件依据说明不是目录",
+                c6File.Item.Basis.Contains("不是目录"));
+
+            var c6MissingRoot = DirectoryCountProbe.ProbeC6(
+                Path.Combine(fixtures, "c6-missing-root"));
+            Check("C6 Steam 根不可用 -> Unknown",
+                c6MissingRoot.Item.Result == CheckResult.Unknown
+                && c6MissingRoot.Item.Evi == Evidence.Unknown
+                && !c6MissingRoot.Count.HasValue);
+
+            var c6RootFile = DirectoryCountProbe.ProbeC6(
+                Path.Combine(fixtures, "k1-present", "XInput1_4.dll"));
+            Check("C6 Steam 根是文件 -> Unknown",
+                c6RootFile.Item.Result == CheckResult.Unknown
+                && !c6RootFile.Count.HasValue);
+        }
+
         private static void VdfParserLimitChecks()
         {
             int limit = ConfigFileProbe.MaxBytes;
@@ -719,18 +832,22 @@ namespace SteamToolbox.SelfTest
 
             Check("Catalog 22 项", catalog.Count == 22);
             Check("Catalog 9 关键项", catalogKeys == 9);
-            Check("Catalog 5 真实探测 / 17 占位",
-                catalogReal == 5 && catalog.Count - catalogReal == 17);
+            Check("Catalog 7 真实探测 / 15 占位",
+                catalogReal == 7 && catalog.Count - catalogReal == 15);
             Check("Catalog ID 唯一", uniqueIds.Count == catalog.Count);
             Check("Catalog 顺序对齐 STATES",
                 string.Join(",", catalogIds.ToArray()) == expectedOrder);
 
+            int defaultExecuted = CountExecutedDefinitions(catalog, false);
+            int defaultPlaceholders = catalog.Count - defaultExecuted;
             var run = DiagnosticsRunner.Run(root, false);
-            int placeholderCount = CountPlaceholders(run.Items);
+            int defaultUnresolved = CountResult(run.Items, CheckResult.Pending)
+                + CountResult(run.Items, CheckResult.Unknown);
             Check("Runner default 22 项", run.Items.Count == 22);
             Check("Runner default 9 关键项", CountKeys(run.Items) == 9);
-            Check("Runner default 5 真实 / 17 占位",
-                placeholderCount == 17 && run.Items.Count - placeholderCount == 5);
+            Check("Runner default 6 项实际执行 / 16 项占位",
+                defaultExecuted == 6 && defaultPlaceholders == 16
+                && run.Items.Count - defaultUnresolved == 6);
             Check("Runner default 顺序对齐 STATES",
                 string.Join(",", JoinItemIds(run.Items).ToArray()) == expectedOrder);
             bool metadataAligned = true;
@@ -750,31 +867,63 @@ namespace SteamToolbox.SelfTest
             Check("Runner default 无 N/A", AllApplicable(run.Items));
             Check("Runner default 保留 K3 配对态",
                 run.K3PairState == K3PairState.BothAbsent);
-            Check("Runner default 全面项 Pending 且注明需全面诊断",
+            Check("Runner default 其它全面项 Pending 且注明需全面诊断",
                 FullOnlyState(run.Items, CheckResult.Pending, "需全面诊断"));
             Check("Runner default 仅 4 项 Pending", CountResult(run.Items, CheckResult.Pending) == 4);
-            Check("Runner default 其余 13 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 13);
+            Check("Runner default 其余 12 项占位 Unknown", CountResult(run.Items, CheckResult.Unknown) == 12);
             CheckItem runnerC1 = FindItem(run.Items, "C1");
+            CheckItem runnerC3 = FindItem(run.Items, "C3");
             CheckItem runnerC4 = FindItem(run.Items, "C4");
-            Check("Runner default C1/C4 已接入真实探测",
-                runnerC1 != null && runnerC4 != null
+            Check("Runner default C1/C3/C4 已接入真实探测",
+                runnerC1 != null && runnerC3 != null && runnerC4 != null
                 && runnerC1.Result == CheckResult.Present
                 && runnerC1.Evi == Evidence.Verified
+                && runnerC3.Result == CheckResult.Present
+                && runnerC3.Evi == Evidence.Verified
                 && runnerC4.Result == CheckResult.Present
                 && runnerC4.Evi == Evidence.Verified);
+            Check("Runner default C3 强类型计数为 0", run.C3Count == 0);
+            CheckItem runnerC6 = FindItem(run.Items, "C6");
+            Check("Runner default C6 未执行且不再写未实现",
+                runnerC6 != null
+                && runnerC6.Result == CheckResult.Pending
+                && runnerC6.Basis.StartsWith("未执行", StringComparison.Ordinal)
+                && runnerC6.Basis.IndexOf("未实现", StringComparison.Ordinal) < 0
+                && runnerC6.Basis.Contains("需全面诊断"));
+            Check("Runner default C6Count 保持未知", !run.C6Count.HasValue);
             Check("Runner default 无期望 -> L3 而非 L1",
                 VerdictEvaluator.Evaluate(run.Items).Level == VerdictLevel.L3);
 
+            int fullExecuted = CountExecutedDefinitions(catalog, true);
+            int fullPlaceholders = catalog.Count - fullExecuted;
             var full = DiagnosticsRunner.Run(root, true);
+            int fullUnresolved = CountResult(full.Items, CheckResult.Pending)
+                + CountResult(full.Items, CheckResult.Unknown);
             Check("Runner full 22 项", full.Items.Count == 22);
-            Check("Runner full 17 占位 Unknown",
-                CountPlaceholders(full.Items) == 17 && AllPlaceholdersUnknown(full.Items));
-            Check("Runner full 全面项 Unknown 且未实现",
+            Check("Runner full 7 项实际执行 / 15 项占位",
+                fullExecuted == 7 && fullPlaceholders == 15
+                && full.Items.Count - fullUnresolved == 7);
+            Check("Runner full 15 项占位 Unknown",
+                CountResult(full.Items, CheckResult.Unknown) == 15);
+            Check("Runner full 其它全面项 Unknown 且未实现",
                 FullOnlyState(full.Items, CheckResult.Unknown, "未实现"));
             Check("Runner full 无 Pending", NoPending(full.Items));
             Check("Runner full Expected 全空", AllExpectedNull(full.Items));
             Check("Runner full 保留 K3 配对态",
                 full.K3PairState == K3PairState.BothAbsent);
+            CheckItem fullC3 = FindItem(full.Items, "C3");
+            CheckItem fullC6 = FindItem(full.Items, "C6");
+            Check("Runner full C3/C6 已实际计数",
+                fullC3 != null && fullC6 != null
+                && fullC3.Result == CheckResult.Present
+                && fullC3.Evi == Evidence.Verified
+                && fullC6.Result == CheckResult.Absent
+                && fullC6.Evi == Evidence.Verified);
+            Check("Runner full C3/C6 强类型计数均为 0",
+                full.C3Count == 0 && full.C6Count == 0);
+            Check("Runner full C6 依据为明确缺失而非未实现",
+                fullC6.Basis.Contains("0 个")
+                && fullC6.Basis.IndexOf("未实现", StringComparison.Ordinal) < 0);
             Check("Runner full 无期望 -> L3 而非 L1",
                 VerdictEvaluator.Evaluate(full.Items).Level == VerdictLevel.L3);
 
@@ -795,12 +944,13 @@ namespace SteamToolbox.SelfTest
             return count;
         }
 
-        private static int CountPlaceholders(List<CheckItem> items)
+        private static int CountExecutedDefinitions(
+            IReadOnlyList<DiagnosticDefinition> catalog, bool full)
         {
             int count = 0;
-            foreach (var item in items)
+            foreach (var definition in catalog)
             {
-                if (item.Basis.StartsWith("未实现", StringComparison.Ordinal)) count++;
+                if (definition.IsRealProbe && (full || !definition.FullOnly)) count++;
             }
             return count;
         }
@@ -810,19 +960,6 @@ namespace SteamToolbox.SelfTest
             int count = 0;
             foreach (var item in items) if (item.Result == result) count++;
             return count;
-        }
-
-        private static bool AllPlaceholdersUnknown(List<CheckItem> items)
-        {
-            foreach (var item in items)
-            {
-                if (item.Basis.StartsWith("未实现", StringComparison.Ordinal)
-                    && item.Result != CheckResult.Unknown)
-                {
-                    return false;
-                }
-            }
-            return true;
         }
 
         private static bool AllExpectedNull(List<CheckItem> items)
@@ -846,7 +983,8 @@ namespace SteamToolbox.SelfTest
         private static bool FullOnlyState(
             List<CheckItem> items, CheckResult expected, string basisPart)
         {
-            string[] ids = { "K4", "E3", "C5", "C6" };
+            // C6 已接入真实探测，仅由 Runner 的 full-only 分支单独校验。
+            string[] ids = { "K4", "E3", "C5" };
             foreach (string id in ids)
             {
                 CheckItem item = FindItem(items, id);

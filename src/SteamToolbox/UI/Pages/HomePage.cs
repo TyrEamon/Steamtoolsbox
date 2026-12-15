@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using SteamToolbox.Core;
 
@@ -13,8 +14,8 @@ namespace SteamToolbox.UI.Pages
         private readonly Action _runFull;
 
         private readonly Label _envProfile = Value();
-        private readonly Label _envSteam = Value();
-        private readonly Label _envData = Value();
+        private readonly Label _envAccount = Value();
+        private readonly Label _envLoaded = Value();
         private readonly Label _envKernel = Value();
         private readonly Label _verdictHead = new Label();
         private readonly Label _verdictCompleteness = Theme.Sub(string.Empty);
@@ -55,8 +56,8 @@ namespace SteamToolbox.UI.Pages
         {
             var p = Card("当前环境");
             AddField(p, "期望 profile", _envProfile);
-            AddField(p, "当前账号", _envSteam);
-            AddField(p, "加载状态", _envData);
+            AddField(p, "当前账号", _envAccount);
+            AddField(p, "加载状态", _envLoaded);
             AddField(p, "内核状态", _envKernel);
             return p;
         }
@@ -114,10 +115,9 @@ namespace SteamToolbox.UI.Pages
 
         public override void RefreshView()
         {
-            var s = _v.Settings;
             _envProfile.Text = _v.ProfileName ?? "（未设置）";
-            _envSteam.Text = "当前身份未知（身份探测尚未接入）";
-            _envData.Text = "未知（加载态探测尚未接入）";
+            _envAccount.Text = "当前身份未知（身份探测尚未接入）";
+            _envLoaded.Text = "未知（加载态探测尚未接入）";
 
             var k1 = Find("K1");
             var k2 = Find("K2");
@@ -159,6 +159,8 @@ namespace SteamToolbox.UI.Pages
             }
 
             _recent.Controls.Clear();
+            if (_v.LatestDiagnosticLog != null)
+                _recent.Controls.Add(Theme.Sub("最近诊断已完成并记录；未确认项请查看环境诊断。"));
             var tail = _v.Log.Tail(5);
             if (tail.Length == 0)
             {
@@ -170,7 +172,7 @@ namespace SteamToolbox.UI.Pages
                 {
                     var lbl = new Label
                     {
-                        Text = tail[i],
+                        Text = RecentText(tail[i]),
                         Font = Theme.Mono,
                         ForeColor = Theme.TextSub,
                         AutoSize = true,
@@ -186,6 +188,25 @@ namespace SteamToolbox.UI.Pages
             if (_v.Items == null) return null;
             foreach (var i in _v.Items) if (i.Id == id) return i;
             return null;
+        }
+
+        private static string RecentText(string line)
+        {
+            var time = Regex.Match(line, "\"ts\":\"([^\"]*)\"");
+            var ev = Regex.Match(line, "\"event\":\"([^\"]*)\"");
+            string action;
+            switch (ev.Groups[1].Value)
+            {
+                case "app.start": action = "启动程序"; break;
+                case "app.exit": action = "退出程序"; break;
+                case "settings.save": action = "保存设置"; break;
+                case "report.export": action = "导出脱敏报告"; break;
+                case "diag.start": action = "开始诊断"; break;
+                case "diag.done": action = "诊断完成"; break;
+                case "app.crash": action = "记录到程序异常"; break;
+                default: action = "操作记录（详情见操作日志）"; break;
+            }
+            return (time.Success ? time.Groups[1].Value + "　" : string.Empty) + action;
         }
 
         private static Color ColorForLevel(VerdictLevel l)
