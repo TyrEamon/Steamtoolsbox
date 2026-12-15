@@ -54,6 +54,20 @@ jobs:
           "sha=$($env:GITHUB_SHA.Substring(0,8))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "版本: $ver ($num) 提交: $($env:GITHUB_SHA)"
 
+      - name: 诊断层只读 API 门禁（T04）
+        shell: pwsh
+        run: |
+          $diagRoot = 'src/SteamToolbox/Core/Diag'
+          $sources = @(Get-ChildItem -LiteralPath $diagRoot -Filter *.cs -Recurse -File)
+          if ($sources.Count -eq 0) { throw '诊断层源码为空，不能视为门禁通过' }
+          $forbidden = 'File\.(Write|Append|Create|Delete|Move|Copy)|Directory\.(Create|Delete)'
+          $hits = @($sources | Select-String -Pattern $forbidden)
+          if ($hits.Count -gt 0) {
+            $hits | ForEach-Object { Write-Host "::error::$($_.Path):$($_.LineNumber): 诊断层包含写入 API" }
+            throw '诊断层只读 API 门禁失败'
+          }
+          Write-Host "T04 静态门禁通过，扫描 $($sources.Count) 个源码文件；运行时零写入需另行验证。"
+
       - name: Restore
         shell: pwsh
         run: dotnet restore $env:PROJECT

@@ -5,8 +5,24 @@ using System.Text;
 
 namespace SteamToolbox.Core.Diag
 {
+    /// <summary>K3 的配置配对态；Unknown 表示至少一侧无法确认，不能当成“仅启用”。</summary>
+    public enum K3PairState
+    {
+        BothAbsent,
+        EnabledOnly,
+        DisabledOnly,
+        BothPresent,
+        Unknown
+    }
+
+    public sealed class K3ProbeResult
+    {
+        public CheckItem Item;
+        public K3PairState PairState;
+    }
+
     /// <summary>
-    /// K1/K2 只读文件事实探测。只读取文件元数据，不写盘。
+    /// K1/K2/K3 只读文件事实探测。只读取文件元数据，不写盘。
     /// 不使用 File.Exists，以保留“不存在”与“无权限/IO 失败”的区别。
     /// 本切片不携带 Expected，符合性由上层根据期望 profile 计算。
     /// </summary>
@@ -19,6 +35,11 @@ namespace SteamToolbox.Core.Diag
 
         public const string K2ItemId = "K2";
         public const string K2ItemName = @"OST 三件套（bin\dwmapi.dll / winmm.dll / OpenSteamTool.dll）";
+
+        public const string K3ItemId = "K3";
+        public const string K3ItemName = "opensteamtool.toml / .off 配对状态";
+        public const string OpenSteamToolTomlFileName = "opensteamtool.toml";
+        public const string OpenSteamToolTomlOffFileName = "opensteamtool.toml.off";
 
         // K2 固定检测顺序：bin\dwmapi.dll、根目录 winmm.dll、根目录 OpenSteamTool.dll。
         private static readonly string[] OstRelativePaths =
@@ -124,6 +145,124 @@ namespace SteamToolbox.Core.Diag
             }
 
             return item;
+        }
+
+        /// <summary>
+        /// K3 只读配对探测：只回答配置痕迹的存在性，不推断实际加载或当前生效。
+        /// 两路径任一存在 -> Present；均明确不存在 -> Absent；无 Present 且有 Unknown -> Unknown。
+        /// </summary>
+        public static K3ProbeResult ProbeK3(string steamRoot)
+        {
+            var item = new CheckItem(K3ItemId, K3ItemName, ItemGroup, true);
+            item.App = Applicability.Applicable;
+            var result = new K3ProbeResult { Item = item, PairState = K3PairState.Unknown };
+
+            if (string.IsNullOrWhiteSpace(steamRoot))
+            {
+                return UnknownK3(result, "Steam 根路径为空，无法探测");
+            }
+
+            string rootReason;
+            if (!TryCheckRoot(steamRoot, out rootReason))
+            {
+                return UnknownK3(result, rootReason);
+            }
+
+            string tomlPath;
+            string offPath;
+            string reason;
+            if (!TryCombine(steamRoot, OpenSteamToolTomlFileName, out tomlPath, out reason))
+            {
+                return UnknownK3(result, reason);
+            }
+            if (!TryCombine(steamRoot, OpenSteamToolTomlOffFileName, out offPath, out reason))
+            {
+                return UnknownK3(result, reason);
+            }
+
+            FileFact toml = InspectFile(tomlPath, steamRoot,
+                "同名路径是目录而非文件，无法判定为启用配置");
+            FileFact off = InspectFile(offPath, steamRoot,
+                "同名路径是目录而非文件，无法判定为停用配置");
+
+            result.PairState = DetermineK3PairState(toml.Result, off.Result);
+            item.Basis = BuildK3Basis(result.PairState, toml, off);
+
+            if (toml.Result == CheckResult.Present || off.Result == CheckResult.Present)
+            {
+                item.Result = CheckResult.Present;
+                item.Evi = Evidence.Verified;
+            }
+            else if (toml.Result == CheckResult.Unknown || off.Result == CheckResult.Unknown
+                || toml.Result == CheckResult.Pending || off.Result == CheckResult.Pending)
+            {
+                item.Result = CheckResult.Unknown;
+                item.Evi = Evidence.Unknown;
+            }
+            else
+            {
+                item.Result = CheckResult.Absent;
+                item.Evi = Evidence.Verified;
+            }
+
+            return result;
+        }
+
+        private static K3ProbeResult UnknownK3(K3ProbeResult result, string reason)
+        {
+            FileFact unknown = UnknownFact(reason);
+            result.PairState = K3PairState.Unknown;
+            result.Item.Result = CheckResult.Unknown;
+            result.Item.Evi = Evidence.Unknown;
+            result.Item.Basis = BuildK3Basis(K3PairState.Unknown, unknown, unknown);
+            return result;
+        }
+
+        private static K3PairState DetermineK3PairState(CheckResult toml, CheckResult off)
+        {
+            if (toml == CheckResult.Unknown || off == CheckResult.Unknown
+                || toml == CheckResult.Pending || off == CheckResult.Pending)
+            {
+                return K3PairState.Unknown;
+            }
+            if (toml == CheckResult.Present)
+            {
+                return off == CheckResult.Present ? K3PairState.BothPresent : K3PairState.EnabledOnly;
+            }
+            if (off == CheckResult.Present)
+            {
+                return K3PairState.DisabledOnly;
+            }
+            return K3PairState.BothAbsent;
+        }
+
+        private static string BuildK3Basis(K3PairState state, FileFact toml, FileFact off)
+        {
+            var sb = new StringBuilder();
+            sb.Append("K3 配对态：").Append(K3PairStateText(state));
+            if (state == K3PairState.BothPresent)
+            {
+                sb.Append("（配对冲突，不推断当前生效）");
+            }
+            else if (state == K3PairState.EnabledOnly || state == K3PairState.DisabledOnly)
+            {
+                sb.Append("（不推断实际加载）");
+            }
+            sb.Append("；").Append(OpenSteamToolTomlFileName).Append("=").Append(FactText(toml));
+            sb.Append("；").Append(OpenSteamToolTomlOffFileName).Append("=").Append(FactText(off));
+            return sb.ToString();
+        }
+
+        private static string K3PairStateText(K3PairState state)
+        {
+            switch (state)
+            {
+                case K3PairState.BothAbsent: return "均不存在";
+                case K3PairState.EnabledOnly: return "仅启用配置";
+                case K3PairState.DisabledOnly: return "仅停用配置";
+                case K3PairState.BothPresent: return "两者同时存在";
+                default: return "无法检测";
+            }
         }
 
         private static CheckItem UnknownK2(CheckItem item, string reason)

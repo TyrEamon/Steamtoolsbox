@@ -26,6 +26,7 @@ namespace SteamToolbox.SelfTest
             MockSampleShape();
             KernelFileProbeChecks();
             K2ProbeChecks();
+            K3ProbeChecks();
             SettingsDefaults();
 
             Console.WriteLine();
@@ -318,6 +319,81 @@ namespace SteamToolbox.SelfTest
             Check("K2 根目录缺失逐路径依据", missingRoot.Basis.Contains("命中 0/3")
                 && missingRoot.Basis.Contains("未知 3")
                 && missingRoot.Basis.Contains("根目录不存在"));
+        }
+
+        private static void K3ProbeChecks()
+        {
+            string fixtures = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "steam-mock");
+
+            var bothAbsent = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-both-absent"));
+            Check("K3 恒 Applicable", bothAbsent.Item.App == Applicability.Applicable);
+            Check("K3 不携带期望值", !bothAbsent.Item.Expected.HasValue);
+            Check("K3 项元数据对齐 STATES", bothAbsent.Item.Id == "K3" && bothAbsent.Item.Key
+                && bothAbsent.Item.Name == "opensteamtool.toml / .off 配对状态"
+                && bothAbsent.Item.Group == "内核二进制");
+            Check("K3 均不存在 -> BothAbsent", bothAbsent.PairState == K3PairState.BothAbsent);
+            Check("K3 均不存在 -> Absent/Verified",
+                bothAbsent.Item.Result == CheckResult.Absent && bothAbsent.Item.Evi == Evidence.Verified);
+            Check("K3 均不存在逐路径依据", bothAbsent.Item.Basis.Contains("配对态：均不存在")
+                && bothAbsent.Item.Basis.Contains("opensteamtool.toml=不存在")
+                && bothAbsent.Item.Basis.Contains("opensteamtool.toml.off=不存在"));
+
+            var enabled = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-enabled-only"));
+            Check("K3 仅启用 -> EnabledOnly", enabled.PairState == K3PairState.EnabledOnly);
+            Check("K3 仅启用 -> Present/Verified",
+                enabled.Item.Result == CheckResult.Present && enabled.Item.Evi == Evidence.Verified);
+            Check("K3 仅启用依据", enabled.Item.Basis.Contains("配对态：仅启用配置")
+                && enabled.Item.Basis.Contains("opensteamtool.toml=存在")
+                && enabled.Item.Basis.Contains("opensteamtool.toml.off=不存在")
+                && enabled.Item.Basis.Contains("不推断实际加载"));
+
+            var disabled = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-disabled-only"));
+            Check("K3 仅停用 -> DisabledOnly", disabled.PairState == K3PairState.DisabledOnly);
+            Check("K3 仅停用 -> Present/Verified",
+                disabled.Item.Result == CheckResult.Present && disabled.Item.Evi == Evidence.Verified);
+            Check("K3 仅停用依据", disabled.Item.Basis.Contains("配对态：仅停用配置")
+                && disabled.Item.Basis.Contains("opensteamtool.toml=不存在")
+                && disabled.Item.Basis.Contains("opensteamtool.toml.off=存在")
+                && disabled.Item.Basis.Contains("不推断实际加载"));
+
+            var both = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-both-present"));
+            Check("K3 两者同时存在 -> BothPresent", both.PairState == K3PairState.BothPresent);
+            Check("K3 两者同时存在 -> Present/Verified",
+                both.Item.Result == CheckResult.Present && both.Item.Evi == Evidence.Verified);
+            Check("K3 两者同时存在不推断启用成功", both.Item.Basis.Contains("配对态：两者同时存在")
+                && both.Item.Basis.Contains("配对冲突")
+                && both.Item.Basis.Contains("不推断当前生效")
+                && !both.Item.Basis.Contains("启用成功")
+                && both.Item.Basis.Contains("opensteamtool.toml=存在")
+                && both.Item.Basis.Contains("opensteamtool.toml.off=存在"));
+
+            var directory = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-directory"));
+            Check("K3 同名目录 -> 配对态 Unknown", directory.PairState == K3PairState.Unknown);
+            Check("K3 同名目录 -> Result/Evidence Unknown",
+                directory.Item.Result == CheckResult.Unknown && directory.Item.Evi == Evidence.Unknown);
+            Check("K3 同名目录依据", directory.Item.Basis.Contains("配对态：无法检测")
+                && directory.Item.Basis.Contains("opensteamtool.toml=未知")
+                && directory.Item.Basis.Contains("目录")
+                && directory.Item.Basis.Contains("opensteamtool.toml.off=不存在"));
+
+            var missingRoot = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-missing-root"));
+            Check("K3 根目录缺失 -> 配对态 Unknown", missingRoot.PairState == K3PairState.Unknown);
+            Check("K3 根目录缺失 -> Result/Evidence Unknown",
+                missingRoot.Item.Result == CheckResult.Unknown && missingRoot.Item.Evi == Evidence.Unknown);
+            Check("K3 根目录缺失依据", missingRoot.Item.Basis.Contains("配对态：无法检测")
+                && missingRoot.Item.Basis.Contains("根目录不存在")
+                && missingRoot.Item.Basis.Contains("opensteamtool.toml=未知")
+                && missingRoot.Item.Basis.Contains("opensteamtool.toml.off=未知"));
+
+            var presentWithUnknown = KernelFileProbe.ProbeK3(Path.Combine(fixtures, "k3-present-with-unknown"));
+            Check("K3 存在与未知并存 -> 配对态 Unknown", presentWithUnknown.PairState == K3PairState.Unknown);
+            Check("K3 存在与未知并存 -> Result Present/Verified",
+                presentWithUnknown.Item.Result == CheckResult.Present
+                && presentWithUnknown.Item.Evi == Evidence.Verified);
+            Check("K3 存在与未知并存依据", presentWithUnknown.Item.Basis.Contains("配对态：无法检测")
+                && presentWithUnknown.Item.Basis.Contains("opensteamtool.toml=存在")
+                && presentWithUnknown.Item.Basis.Contains("opensteamtool.toml.off=未知")
+                && presentWithUnknown.Item.Basis.Contains("目录"));
         }
 
         private static void SettingsDefaults()
