@@ -150,6 +150,10 @@ namespace SteamToolbox.SelfTest
             CheckItem baseline = ConfigFileProbe.ProbeC1(readSteam);
             Program.Check("ReadData 测试基线 C1 为 Present",
                 baseline.Result == CheckResult.Present);
+            CheckItem c2Baseline = InjectionTraceProbe.ProbeC2(readSteam);
+            Program.Check("ReadData 测试基线 C2 为 Absent",
+                c2Baseline.Result == CheckResult.Absent
+                && c2Baseline.Evi == Evidence.Verified);
             var denyRead = new FileSystemAccessRule(
                 user, FileSystemRights.ReadData, AccessControlType.Deny);
             try
@@ -181,6 +185,30 @@ namespace SteamToolbox.SelfTest
                     c1.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
                     && c1.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
                     && c1.Basis.IndexOf(configPath, StringComparison.OrdinalIgnoreCase) < 0);
+
+                CheckItem c2;
+                try
+                {
+                    c2 = InjectionTraceProbe.ProbeC2(readSteam);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    Program.Check("C2 拒绝读取时不得抛异常", false);
+                    return;
+                }
+                catch (IOException)
+                {
+                    Program.Check("C2 拒绝读取时不得抛异常", false);
+                    return;
+                }
+
+                Program.Check("ReadData 拒绝后 C2 为 Unknown",
+                    c2.Result == CheckResult.Unknown
+                    && c2.Evi == Evidence.Unknown);
+                Program.Check("C2 未泄露异常类型或绝对路径",
+                    c2.Basis.IndexOf("Exception", StringComparison.Ordinal) < 0
+                    && c2.Basis.IndexOf("Unauthorized", StringComparison.Ordinal) < 0
+                    && c2.Basis.IndexOf(configPath, StringComparison.OrdinalIgnoreCase) < 0);
             }
             finally
             {

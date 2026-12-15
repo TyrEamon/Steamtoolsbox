@@ -1,0 +1,10 @@
+"AppState"
+{
+    // comment 2868840 must not count
+    "appid" "2868840"
+    "webstorage"
+    {
+        "injected" "2868841"
+    }
+    "DownloadsStoreRecentlyCompleted" "{\"appid\":2868840,\"completed\":1}"
+}
