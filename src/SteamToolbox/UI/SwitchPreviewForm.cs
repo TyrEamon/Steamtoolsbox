@@ -30,6 +30,7 @@ namespace SteamToolbox.UI
         private FlatButton _execute;
         private FlatButton _close;
         private Label _hint;
+        private Label _confirm;
         private Label _resultHead;
         private TextBox _resultBox;
         private bool _armed;
@@ -85,7 +86,7 @@ namespace SteamToolbox.UI
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 6,
+                RowCount = 7,
                 Padding = new Padding(16, 12, 16, 12),
                 BackColor = Theme.Bg
             };
@@ -93,6 +94,7 @@ namespace SteamToolbox.UI
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56f));
@@ -250,11 +252,23 @@ namespace SteamToolbox.UI
 
             _execute.Click += delegate { OnExecuteClicked(); };
 
+            // 第二步确认用整行大字写清后果，按钮旁边只放短句，避免长句被挤成一条缝
+            _confirm = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                MaximumSize = new Size(ClientSize.Width - 60, 0),
+                ForeColor = Theme.Bad,
+                Margin = new Padding(0, 6, 0, 0),
+                Visible = false
+            };
+
             root.Controls.Add(head, 0, 0);
             root.Controls.Add(summary, 0, 1);
             root.Controls.Add(tail, 0, 3);
             root.Controls.Add(resultWrap, 0, 4);
-            root.Controls.Add(bottom, 0, 5);
+            root.Controls.Add(_confirm, 0, 5);
+            root.Controls.Add(bottom, 0, 6);
 
             // 动作表上方钉一行说明，列表自己滚动，窗口再矮也点得到底部按钮
             var stepWrap = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -283,12 +297,15 @@ namespace SteamToolbox.UI
             {
                 _armed = true;
                 _execute.Text = _simulation ? "确认：开始模拟执行" : "确认：现在真的开始切换";
-                _hint.ForeColor = Theme.Bad;
-                _hint.Text = BuildShortConfirm(_plan.Preset, _operations, _simulation, _realOptions);
+                _hint.ForeColor = Theme.TextSub;
+                _hint.Text = "再点一次左边这个按钮就开始。";
+                _confirm.Text = BuildShortConfirm(_plan.Preset, _operations, _simulation, _realOptions);
+                _confirm.Visible = true;
                 return;
             }
 
             _armed = false;
+            _confirm.Visible = false;
             ExecutionAttempted = true;
             _execute.Enabled = false;
             _execute.Text = "正在执行…";
@@ -386,25 +403,30 @@ namespace SteamToolbox.UI
             return text.ToString();
         }
 
-        /// <summary>两步确认时贴在按钮旁边的短句：只说会造成什么后果，不重复动作表。</summary>
+        /// <summary>两步确认时写在大字行里的后果清单：只讲会动到什么，不重复动作表。</summary>
         private static string BuildShortConfirm(
             SwitchPreset preset, SwitchOperationPlan operations, bool simulation, SwitchRealOptions realOptions)
         {
             if (simulation)
-                return "会写 " + operations.Operations.Count + " 步到模拟目录并逐条校验；不会碰进程与 config.vdf。再点一次开始。";
+                return "再点一次就往模拟目录写 " + operations.Operations.Count + " 步并逐条校验；不会碰进程与 config.vdf。";
 
             var text = new StringBuilder();
-            text.Append("会写 ").Append(operations.Operations.Count).Append(" 步：");
-            text.Append(realOptions.StopSteamFirst ? "先结束 Steam 进程；" : "Steam 在跑就直接拒绝；");
-            text.Append(preset == SwitchPreset.Main
-                ? "保存小号快照并摘掉 config.vdf 里的假入库钥匙；"
-                : preset == SwitchPreset.AltSt
-                    ? "用小号快照覆盖 config.vdf 并规整 lua；"
-                    : "不动 config.vdf；");
-            text.Append(realOptions.LaunchAfterSwitch
-                ? "完成后启动" + (preset == SwitchPreset.AltSt ? " SteamTools.exe。" : " steam.exe。")
-                : "完成后不启动程序。");
-            text.Append("再点一次开始。");
+            text.Append("再点一次就真的动手，会做这些事：").Append("\r\n");
+            text.Append("· 按上面那份动作表写 ").Append(operations.Operations.Count).Append(" 个文件，失败按逆序回滚").Append("\r\n");
+            text.Append("· ")
+                .Append(realOptions.StopSteamFirst ? "先结束 Steam / SteamTools 进程（最多等 5 秒）" : "Steam 正在运行就直接拒绝执行")
+                .Append("\r\n");
+            text.Append("· ")
+                .Append(preset == SwitchPreset.Main
+                    ? "保存小号配置快照，并摘掉 config.vdf 里的假入库钥匙"
+                    : preset == SwitchPreset.AltSt
+                        ? "用小号配置快照覆盖 config.vdf，并规整 stplug-in 下的 lua"
+                        : "不修改 config.vdf")
+                .Append("\r\n");
+            text.Append("· ")
+                .Append(realOptions.LaunchAfterSwitch
+                    ? "完成后启动" + (preset == SwitchPreset.AltSt ? " SteamTools.exe" : " steam.exe")
+                    : "完成后不启动任何程序");
             return text.ToString();
         }
 
