@@ -411,6 +411,10 @@ namespace SteamToolbox.UI
                 return "再点一次就往模拟目录写 " + operations.Operations.Count + " 步并逐条校验；不会碰进程与 config.vdf。";
 
             var text = new StringBuilder();
+            if (preset == SwitchPreset.Main && string.IsNullOrWhiteSpace(realOptions.SmallAccountId))
+                text.Append("！小号 SteamID64 还没填：程序没法核对现在登录的是不是小号。")
+                    .Append("如果你现在登的是大号，这一步会把大号配置存成「小号快照」，之后切小号会带着大号登录态。")
+                    .Append("建议先去设置页填好小号 SteamID64。").Append("\r\n");
             text.Append("再点一次就真的动手，会做这些事：").Append("\r\n");
             text.Append("· 按上面那份动作表写 ").Append(operations.Operations.Count).Append(" 个文件，失败按逆序回滚").Append("\r\n");
             text.Append("· ")
@@ -463,6 +467,11 @@ namespace SteamToolbox.UI
                         .Append(string.IsNullOrWhiteSpace(realOptions.SteamToolsExe)
                             ? "未设置（小号 ST 切完不会自动启动）"
                             : realOptions.SteamToolsExe);
+                if (string.IsNullOrWhiteSpace(realOptions.SmallAccountId))
+                    text.Append("\r\n小号 SteamID64：未设置 —— 程序无法核对当前登录的是不是小号，"
+                        + (plan.Preset == SwitchPreset.Main
+                            ? "这一步会把当前账号的配置存成「小号快照」。"
+                            : "切小号时会直接覆盖 config.vdf。"));
             }
             return text.ToString();
         }
