@@ -257,9 +257,12 @@ namespace SteamToolbox.Core.Manifest
                             "{\"userAgent\":\"" + Escape(DesktopUserAgent) + "\"}", 8000);
                     }
 
+                    // 塞 Cookie 之前先记下 profile 里原来那份 sst_sess：万一塞进去的这份已经过期，
+                    // 请求会被判成没登录，这时把旧的还回去，别把本来能用的登录态顶掉。
+                    string before = CookieValue(
+                        cdp.Call("Network.getCookies", "{\"urls\":[\"" + SiteUrl + "\"]}", 8000), "sst_sess");
                     if (!string.IsNullOrWhiteSpace(seedCookie)) SeedCookies(cdp, seedCookie);
                     CookieNote = Names(cdp.Call("Network.getCookies", "{\"urls\":[\"" + SiteUrl + "\"]}", 8000));
-
                     string url = SiteUrl.TrimEnd('/') + path;
                     // 接口回的是附件（Content-Disposition: attachment），顶层导航会被浏览器当成下载，
                     // 所以直接把下载目录指到我们自己的临时文件夹，下完再读文件。
@@ -313,6 +316,13 @@ namespace SteamToolbox.Core.Manifest
 
                     result.Body = body ?? string.Empty;
                     result.Ok = result.Body.Length > 0;
+
+                    // 塞进去的 Cookie 没用上（还是被判成没登录）就把 profile 里原来那份还回去。
+                    if (result.Ok && !string.IsNullOrEmpty(before) && IsLoginWall(result.Body))
+                    {
+                        SeedCookie(cdp, "sst_sess", before);
+                    }
+
                     result.Status = result.Ok ? 200 : 0;
                     result.Message = result.Ok
                         ? (result.Body.TrimStart().StartsWith("{", StringComparison.Ordinal) ? "服务端说没有这个 appid" : "ok")
@@ -431,18 +441,41 @@ namespace SteamToolbox.Core.Manifest
                 string p = part.Trim();
                 int eq = p.IndexOf('=');
                 if (eq <= 0) continue;
-                string name = p.Substring(0, eq).Trim();
-                string value = p.Substring(eq + 1).Trim();
-                if (name.Length == 0) continue;
-                // Cloudflare 的凭证由浏览器自己过验证时签发，塞旧的进去只会和新的撞名判废。
-                if (name.Equals("cf_clearance", StringComparison.OrdinalIgnoreCase)) continue;
-                // 必须带 expires：不带就是会话 Cookie，浏览器一关就没了，下次还得重新贴。
-                long expires = (long)(DateTime.UtcNow.AddDays(180) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
-                string json = "{\"name\":\"" + Escape(name) + "\",\"value\":\"" + Escape(value)
-                              + "\",\"domain\":\"" + Escape(SiteUrl.Replace("https://", string.Empty).TrimEnd('/')) + "\",\"path\":\"/\",\"secure\":true"
-                              + ",\"expires\":" + expires.ToString(CultureInfo.InvariantCulture) + "}";
-                cdp.Call("Network.setCookie", json, 6000);
+                SeedCookie(cdp, p.Substring(0, eq).Trim(), p.Substring(eq + 1).Trim());
             }
+        }
+
+        private static void SeedCookie(CdpClient cdp, string name, string value)
+        {
+            if (name.Length == 0) return;
+            // Cloudflare 的凭证由浏览器自己过验证时签发，塞旧的进去只会和新的撞名判废。
+            if (name.Equals("cf_clearance", StringComparison.OrdinalIgnoreCase)) return;
+            // 必须带 expires：不带就是会话 Cookie，浏览器一关就没了，下次还得重新贴。
+            long expires = (long)(DateTime.UtcNow.AddDays(180) - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            string json = "{\"name\":\"" + Escape(name) + "\",\"value\":\"" + Escape(value)
+                          + "\",\"domain\":\"" + Escape(SiteUrl.Replace("https://", string.Empty).TrimEnd('/')) + "\",\"path\":\"/\",\"secure\":true"
+                          + ",\"expires\":" + expires.ToString(CultureInfo.InvariantCulture) + "}";
+            cdp.Call("Network.setCookie", json, 6000);
+        }
+
+        /// <summary>从 Network.getCookies 的回复里取某个名字的 Cookie 值（最新的那份）。</summary>
+        private static string CookieValue(string json, string name)
+        {
+            string found = string.Empty;
+            foreach (Dictionary<string, object> c in ListOf(json, "cookies"))
+            {
+                if (!string.Equals(Str(c, "name"), name, StringComparison.OrdinalIgnoreCase)) continue;
+                found = Str(c, "value");
+            }
+
+            return found;
+        }
+
+        /// <summary>接口的“没登录”回应：{"ok":false,"error":"…","login":true}。</summary>
+        public static bool IsLoginWall(string body)
+        {
+            return !string.IsNullOrEmpty(body)
+                   && body.IndexOf("\"login\":true", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static int WaitPort(string portFile, int timeoutMs)

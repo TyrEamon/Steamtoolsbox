@@ -473,33 +473,55 @@ namespace SteamToolbox.Core.Manifest
         /// 听雨挡在 Cloudflare 后面，.NET 和 curl 都借不到浏览器的握手凭证，
         /// 所以最后一步是让本机浏览器自己去把这个 appid 的 lua 下回来。
         /// </summary>
+        /// <summary>取正文的那一步（默认真开本机浏览器）；自检里换成桩，免得测试依赖本机环境。</summary>
+        internal static Func<string, int, string, BrowserBody> BrowserFetch = DefaultBrowserFetch;
+
+        private static BrowserBody DefaultBrowserFetch(string path, int waitMs, string cookie)
+        {
+            if (string.IsNullOrEmpty(BrowserSession.FindBrowser()))
+            {
+                return new BrowserBody { Message = "本机没装 Edge / Chrome，没法自动过验证" };
+            }
+
+            return BrowserSession.FetchDirect(path, waitMs, cookie, true);
+        }
+
         public static bool TryTingyuBrowser(int appId, string cookie, out string body, out bool missing, out string message)
         {
             body = string.Empty;
             missing = false;
             message = string.Empty;
-            if (string.IsNullOrEmpty(BrowserSession.FindBrowser()))
+
+            string path = "/api/lua/" + appId.ToString(CultureInfo.InvariantCulture);
+            // 先空手进：内置 profile 里那份登录态通常比用户手贴的更新，也不至于把它覆盖坏。
+            // 过不去再拿手贴的这份去换一次。
+            BrowserBody got = BrowserFetch(path, 12000, string.Empty);
+            if ((!got.Ok || IsLoginWall(got.Body)) && !string.IsNullOrWhiteSpace(cookie))
             {
-                message = "本机没装 Edge / Chrome，没法自动过验证";
+                got = BrowserFetch(path, 12000, cookie);
+            }
+
+            if (got == null)
+            {
+                message = "浏览器那一步没给出结果";
                 return false;
             }
 
-            BrowserBody got = BrowserSession.FetchDirect("/api/lua/" + appId.ToString(CultureInfo.InvariantCulture),
-                12000, cookie, true);
             if (!got.Ok)
             {
                 message = got.Message;
                 return false;
             }
 
-            body = got.Body;
-            string trimmed = body.TrimStart();
+            body = got.Body;            string trimmed = body.TrimStart();
             if (trimmed.StartsWith("{", StringComparison.Ordinal))
             {
-                if (body.IndexOf("\"login\":true", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (IsLoginWall(body))
                 {
                     body = string.Empty;
-                    message = "要登录：点「登录」那个按钮，登一次就行";
+                    message = string.IsNullOrWhiteSpace(cookie)
+                        ? "要登录：点「登录」那个按钮，登一次就行"
+                        : "登录态过期了：点「登录」那个按钮再开一次就行";
                     return false;
                 }
 
@@ -516,6 +538,11 @@ namespace SteamToolbox.Core.Manifest
             }
 
             return true;
+        }
+
+        private static bool IsLoginWall(string body)
+        {
+            return BrowserSession.IsLoginWall(body);
         }
 
         /// <summary>探一个源：404 记“没有”，能取到但没清单号记“空壳”，其余失败记“失败”。</summary>
