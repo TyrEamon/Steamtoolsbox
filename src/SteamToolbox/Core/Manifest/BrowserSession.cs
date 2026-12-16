@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -222,8 +223,11 @@ namespace SteamToolbox.Core.Manifest
                 proc = Process.Start(new ProcessStartInfo(exe,
                     (visible ? string.Empty : "--headless=new ") + "--remote-debugging-port=0 --user-data-dir=\"" + dir
                     + "\" --no-first-run --no-default-browser-check --disable-popup-blocking"
-                    + (visible ? " --window-position=-2400,-2400" : string.Empty)
-                    + " --window-size=1120,820 about:blank")
+                    // 窗口挪到屏幕外会被当成被遮挡，Chromium 就把定时器降频，CF 的验证脚本跑不完。
+                    + " --disable-background-timer-throttling --disable-renderer-backgrounding"
+                    + " --disable-backgrounding-occluded-windows"
+                    + (visible ? " --window-position=0,0" : string.Empty)
+                    + " --window-size=900,700 about:blank")
                 {
                     UseShellExecute = false,
                     CreateNoWindow = false
@@ -233,6 +237,9 @@ namespace SteamToolbox.Core.Manifest
                     result.Message = "浏览器没起来";
                     return result;
                 }
+
+                // 真窗口（不是 headless）过验证最稳，但不该让用户看见：起来就把窗口藏了。
+                if (visible) HideWindow(proc);
 
                 int port = WaitPort(portFile, 40000);
                 if (port <= 0)
@@ -277,6 +284,7 @@ namespace SteamToolbox.Core.Manifest
                     int budget = Math.Max(3000, waitMs);
                     string file = null;
                     string body = string.Empty;
+                    string lastPage = string.Empty;
                     long lastSize = -1;
                     for (int spent = 0; spent < budget; spent += 500)
                     {
@@ -301,10 +309,15 @@ namespace SteamToolbox.Core.Manifest
                         string page = JsonValue(cdp.Call("Runtime.evaluate",
                             "{\"expression\":\"document.body ? document.body.innerText.slice(0, 600) : ''\",\"returnByValue\":true}",
                             8000), "value");
-                        if (!string.IsNullOrEmpty(page) && page.IndexOf("Just a moment", StringComparison.OrdinalIgnoreCase) < 0)
+                        if (!string.IsNullOrEmpty(page))
                         {
-                            body = page;
-                            break;
+                            lastPage = page;
+                            // Cloudflare 的“正在验证”过渡页会自己过关再跳回来，不能当正文收下。
+                            if (!IsChallenge(page))
+                            {
+                                body = page;
+                                break;
+                            }
                         }
                     }
 
@@ -326,7 +339,9 @@ namespace SteamToolbox.Core.Manifest
                     result.Status = result.Ok ? 200 : 0;
                     result.Message = result.Ok
                         ? (result.Body.TrimStart().StartsWith("{", StringComparison.Ordinal) ? "服务端说没有这个 appid" : "ok")
-                        : "没拿到正文：" + Clip(result.Body) + " nav=" + Clip(nav);
+                        : (IsChallenge(lastPage)
+                            ? "Cloudflare 验证没过：先点一次「登录」，让它过掉再查"
+                            : "没拿到正文：" + Clip(result.Body) + " nav=" + Clip(nav));
 
                     // 必须让它自己关：直接 Kill 掉，Cookie 还没落盘，下次开又是一张白纸。
                     Shutdown(cdp, proc);
@@ -345,6 +360,32 @@ namespace SteamToolbox.Core.Manifest
                 catch (Exception) { }
             }
         }
+
+        /// <summary>浏览器一起来就藏窗口：查清单是后台动作，不该冒出个 Edge 窗口。</summary>
+        private static void HideWindow(Process proc)
+        {
+            try
+            {
+                for (int i = 0; i < 50; i++)
+                {
+                    proc.Refresh();
+                    if (proc.MainWindowHandle != IntPtr.Zero)
+                    {
+                        ShowWindow(proc.MainWindowHandle, 0);
+                        return;
+                    }
+
+                    Thread.Sleep(100);
+                }
+            }
+            catch (Exception)
+            {
+                // 藏不住就算了，不能因为窗口的事把取正文弄失败。
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         private static string Quote(string text)
         {
@@ -476,6 +517,19 @@ namespace SteamToolbox.Core.Manifest
         {
             return !string.IsNullOrEmpty(body)
                    && body.IndexOf("\"login\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>Cloudflare 的“正在验证”过渡页：会自己过关再跳回来，不能当正文收下。</summary>
+        public static bool IsChallenge(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return false;
+            return body.IndexOf("Just a moment", StringComparison.OrdinalIgnoreCase) >= 0
+                   || body.IndexOf("正在进行安全验证", StringComparison.Ordinal) >= 0
+                   || body.IndexOf("正在验证您是否是真人", StringComparison.Ordinal) >= 0
+                   || body.IndexOf("确认您是真人", StringComparison.Ordinal) >= 0
+                   || body.IndexOf("Checking your browser", StringComparison.OrdinalIgnoreCase) >= 0
+                   || body.IndexOf("Verify you are human", StringComparison.OrdinalIgnoreCase) >= 0
+                   || body.IndexOf("cf-browser-verification", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static int WaitPort(string portFile, int timeoutMs)

@@ -483,7 +483,9 @@ namespace SteamToolbox.Core.Manifest
                 return new BrowserBody { Message = "本机没装 Edge / Chrome，没法自动过验证" };
             }
 
-            return BrowserSession.FetchDirect(path, waitMs, cookie, true);
+            // 用真浏览器过 Cloudflare（headless 基本被挡），窗口一起来就藏掉，用户看不见。
+            return BrowserSession.FetchDirect(path, waitMs, cookie, true)
+                   ?? new BrowserBody { Message = "浏览器那一步没给出结果" };
         }
 
         public static bool TryTingyuBrowser(int appId, string cookie, out string body, out bool missing, out string message)
@@ -581,7 +583,9 @@ namespace SteamToolbox.Core.Manifest
                 }
 
                 probe.State = SourceState.Failed;
-                probe.Message = "要登录：点「登录」那个按钮，登一次就行";
+                probe.Message = Cloudflare(browserMessage)
+                    ? browserMessage
+                    : "要登录：点「登录」那个按钮，登一次就行";
                 return probe;
             }
 
@@ -592,11 +596,11 @@ namespace SteamToolbox.Core.Manifest
                 : http.TryGet(url, out body, out message);
             if (!ok)
             {
+                string browserMessage = null;
                 if (isTingyu && (message == "HTTP 401" || message == "HTTP 403"))
                 {
                     string browserBody;
                     bool missing;
-                    string browserMessage;
                     if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
                     {
                         return FromBody(probe, appId, browserBody, missing);
@@ -604,7 +608,8 @@ namespace SteamToolbox.Core.Manifest
                 }
 
                 probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
-                if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
+                if (Cloudflare(browserMessage)) probe.Message = browserMessage;
+                else if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
                 else if (message == "HTTP 401") probe.Message = "登录态过期了：点「登录」按钮再开一次就行";
                 else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了，稍后再试";
                 else probe.Message = message;
@@ -612,6 +617,13 @@ namespace SteamToolbox.Core.Manifest
             }
 
             return FromBody(probe, appId, body, false);
+        }
+
+        /// <summary>浏览器那边回的是“过验证”而不是“没登录”时，按它的说法回。</summary>
+        private static bool Cloudflare(string message)
+        {
+            return !string.IsNullOrEmpty(message)
+                   && message.IndexOf("Cloudflare", StringComparison.Ordinal) >= 0;
         }
 
         /// <summary>拿到的正文统一在这里定性：没有 / 空壳 / 有清单。</summary>
