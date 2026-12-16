@@ -35,18 +35,7 @@ namespace SteamToolbox.SelfTest
                 "SteamToolbox-manifest-import-" + Guid.NewGuid().ToString("N"));
             try
             {
-                // 自检不启动真实浏览器：把「取正文」那一步换成桩，只验判定逻辑。
-                Func<string, int, string, BrowserBody> savedFetch = LuaFetcher.BrowserFetch;
-                LuaFetcher.BrowserFetch =
-                    (path, waitMs, cookie) => new BrowserBody { Message = "自检不启动浏览器" };
-                try
-                {
-                    RunCore((name, passed, detail) => check(name, passed, detail), root);
-                }
-                finally
-                {
-                    LuaFetcher.BrowserFetch = savedFetch;
-                }
+                RunCore((name, passed, detail) => check(name, passed, detail), root);
             }
             catch (Exception ex)
             {

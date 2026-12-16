@@ -168,7 +168,21 @@ namespace SteamToolbox.Core.Manifest
 
         public bool TryGetWithCookie(string url, string cookie, out string body, out string message)
         {
-            return TryCurl(url, cookie, out body, out message);
+            // Cloudflare 的 cf_clearance 跟「拿它的那个出口 IP」绑着：拿到 Cookie 时走的哪条路
+            // 是用户浏览器当时那条，这里两条都试一遍，哪条给出正文就用哪条。
+            if (TryCurl(url, cookie, false, out body, out message)) return true;
+            string first = message;
+            string otherBody;
+            string otherMessage;
+            if (TryCurl(url, cookie, true, out otherBody, out otherMessage))
+            {
+                body = otherBody;
+                message = otherMessage;
+                return true;
+            }
+
+            message = otherMessage == "HTTP 403" || otherMessage == "HTTP 401" ? otherMessage : first;
+            return false;
         }
 
         /// <summary>curl.exe 的绝对路径；Win10 1803 之后系统自带，找不到返回 null。</summary>
@@ -184,8 +198,9 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>
         /// 借系统的 curl 取一次。Cloudflare 会把 .NET 自带的 TLS 指纹拦成 403，
         /// curl 走的是另一套握手，带同样的 UA/Cookie 就能过；所以这条路径单独走进程。
+        /// useProxy=false 表示直连——听雨的凭证绑在出口 IP 上，代理换了出口就不认。
         /// </summary>
-        private bool TryCurl(string url, string cookie, out string body, out string message)
+        private bool TryCurl(string url, string cookie, bool useProxy, out string body, out string message)
         {
             body = string.Empty;
             message = string.Empty;
@@ -208,7 +223,9 @@ namespace SteamToolbox.Core.Manifest
                 var cfgText = new StringBuilder();
                 cfgText.AppendLine("silent");
                 cfgText.AppendLine("show-error");
-                string ua = string.IsNullOrWhiteSpace(LuaFetcher.TingyuUserAgent) ? "SteamToolbox/1.0" : LuaFetcher.TingyuUserAgent.Trim();
+                string ua = string.IsNullOrWhiteSpace(LuaFetcher.TingyuUserAgent)
+                    ? LuaFetcher.BrowserUserAgent
+                    : LuaFetcher.TingyuUserAgent.Trim();
                 cfgText.AppendLine("user-agent = \"" + ua.Replace("\"", string.Empty) + "\"");
                 if (!string.IsNullOrWhiteSpace(cookie))
                 {
@@ -216,7 +233,7 @@ namespace SteamToolbox.Core.Manifest
                 }
                 File.WriteAllText(cfg, cfgText.ToString(), new UTF8Encoding(false));
 
-                var proxy = ResolveProxy() as WebProxy;
+                var proxy = useProxy ? ResolveProxy() as WebProxy : null;
                 var args = new StringBuilder();
                 args.Append("--max-time ").Append((_timeoutMs / 1000).ToString(CultureInfo.InvariantCulture)).Append(' ');
                 args.Append("--config \"").Append(cfg).Append("\" ");
@@ -352,10 +369,14 @@ namespace SteamToolbox.Core.Manifest
         public const string TingyuName = "听雨（蛙云）";
 
         /// <summary>
-        /// 取听雨时用的 UA。Cloudflare 的凭证和浏览器的 UA 绑在一起，
-        /// 所以登录窗口拿到什么 UA 就存什么，curl 照着发。
+        /// 取听雨时用的 UA。Cloudflare 会把凭证和 UA 绑在一起看，
+        /// 所以贴了 Cookie 就得装成浏览器发，不能报自己的名字。
         /// </summary>
         public static string TingyuUserAgent = string.Empty;
+
+        /// <summary>没配 UA 时用的桌面 Edge 串（要和贴上来的 Cookie 同一个浏览器口径）。</summary>
+        internal const string BrowserUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
 
         public static string TingyuUrl(int appId)
         {
@@ -469,82 +490,11 @@ namespace SteamToolbox.Core.Manifest
             return probes;
         }
 
-        /// <summary>
-        /// 听雨挡在 Cloudflare 后面，.NET 和 curl 都借不到浏览器的握手凭证，
-        /// 所以最后一步是让本机浏览器自己去把这个 appid 的 lua 下回来。
-        /// </summary>
-        /// <summary>取正文的那一步（默认真开本机浏览器）；自检里换成桩，免得测试依赖本机环境。</summary>
-        internal static Func<string, int, string, BrowserBody> BrowserFetch = DefaultBrowserFetch;
-
-        private static BrowserBody DefaultBrowserFetch(string path, int waitMs, string cookie)
-        {
-            if (string.IsNullOrEmpty(BrowserSession.FindBrowser()))
-            {
-                return new BrowserBody { Message = "本机没装 Edge / Chrome，没法自动过验证" };
-            }
-
-            // 用真浏览器过 Cloudflare（headless 基本被挡），窗口一起来就藏掉，用户看不见。
-            return BrowserSession.FetchDirect(path, waitMs, cookie, true)
-                   ?? new BrowserBody { Message = "浏览器那一步没给出结果" };
-        }
-
-        public static bool TryTingyuBrowser(int appId, string cookie, out string body, out bool missing, out string message)
-        {
-            body = string.Empty;
-            missing = false;
-            message = string.Empty;
-
-            string path = "/api/lua/" + appId.ToString(CultureInfo.InvariantCulture);
-            // 先空手进：内置 profile 里那份登录态通常比用户手贴的更新，也不至于把它覆盖坏。
-            // 过不去再拿手贴的这份去换一次。
-            BrowserBody got = BrowserFetch(path, 12000, string.Empty);
-            if ((!got.Ok || IsLoginWall(got.Body)) && !string.IsNullOrWhiteSpace(cookie))
-            {
-                got = BrowserFetch(path, 12000, cookie);
-            }
-
-            if (got == null)
-            {
-                message = "浏览器那一步没给出结果";
-                return false;
-            }
-
-            if (!got.Ok)
-            {
-                message = got.Message;
-                return false;
-            }
-
-            body = got.Body;            string trimmed = body.TrimStart();
-            if (trimmed.StartsWith("{", StringComparison.Ordinal))
-            {
-                if (IsLoginWall(body))
-                {
-                    body = string.Empty;
-                    message = string.IsNullOrWhiteSpace(cookie)
-                        ? "要登录：点「登录」那个按钮，登一次就行"
-                        : "登录态过期了：点「登录」那个按钮再开一次就行";
-                    return false;
-                }
-
-                if (body.IndexOf("\"error\"", StringComparison.OrdinalIgnoreCase) >= 0
-                    && body.IndexOf("appid", StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    missing = true;
-                    return true;
-                }
-
-                message = "听雨那边回了：" + body.Trim();
-                body = string.Empty;
-                return false;
-            }
-
-            return true;
-        }
-
+        /// <summary>接口的“没登录”回应：{"ok":false,"error":"…","login":true}。</summary>
         private static bool IsLoginWall(string body)
         {
-            return BrowserSession.IsLoginWall(body);
+            return !string.IsNullOrEmpty(body)
+                   && body.IndexOf("\"login\":true", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>探一个源：404 记“没有”，能取到但没清单号记“空壳”，其余失败记“失败”。</summary>
@@ -573,19 +523,8 @@ namespace SteamToolbox.Core.Manifest
             bool withCookie = CarriesCookie(url, cookie);
             if (isTingyu && !withCookie)
             {
-                // 手上没 Cookie 也别急着报“要登录”：内置浏览器 profile 里可能还留着登录态。
-                string browserBody;
-                bool missing;
-                string browserMessage;
-                if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
-                {
-                    return FromBody(probe, appId, browserBody, missing);
-                }
-
                 probe.State = SourceState.Failed;
-                probe.Message = Cloudflare(browserMessage)
-                    ? browserMessage
-                    : "要登录：点「登录」那个按钮，登一次就行";
+                probe.Message = "要登录：把浏览器里整串 Cookie（sst_sess=…; cf_clearance=…）贴到「听雨 Cookie」再存";
                 return probe;
             }
 
@@ -596,22 +535,10 @@ namespace SteamToolbox.Core.Manifest
                 : http.TryGet(url, out body, out message);
             if (!ok)
             {
-                string browserMessage = null;
-                if (isTingyu && (message == "HTTP 401" || message == "HTTP 403"))
-                {
-                    string browserBody;
-                    bool missing;
-                    if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
-                    {
-                        return FromBody(probe, appId, browserBody, missing);
-                    }
-                }
-
                 probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
-                if (Cloudflare(browserMessage)) probe.Message = browserMessage;
-                else if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
-                else if (message == "HTTP 401") probe.Message = "登录态过期了：点「登录」按钮再开一次就行";
-                else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了，稍后再试";
+                if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
+                else if (message == "HTTP 401") probe.Message = "登录态过期了：重新贴一次「听雨 Cookie」";
+                else if (message == "HTTP 403") probe.Message = "听雨不认这份登录态了（出口 IP 或时间对不上）：重新贴一次整串 Cookie";
                 else probe.Message = message;
                 return probe;
             }
@@ -619,20 +546,20 @@ namespace SteamToolbox.Core.Manifest
             return FromBody(probe, appId, body, false);
         }
 
-        /// <summary>浏览器那边回的是“过验证”而不是“没登录”时，按它的说法回。</summary>
-        private static bool Cloudflare(string message)
-        {
-            return !string.IsNullOrEmpty(message)
-                   && message.IndexOf("Cloudflare", StringComparison.Ordinal) >= 0;
-        }
-
-        /// <summary>拿到的正文统一在这里定性：没有 / 空壳 / 有清单。</summary>
+        /// <summary>拿到的正文统一在这里定性：没登录 / 没有 / 空壳 / 有清单。</summary>
         private static SourceProbe FromBody(SourceProbe probe, int appId, string body, bool missing)
         {
             if (missing)
             {
                 probe.State = SourceState.Missing;
                 probe.Message = "源上没有这个游戏";
+                return probe;
+            }
+
+            if (IsLoginWall(body))
+            {
+                probe.State = SourceState.Failed;
+                probe.Message = "登录态过期了：重新贴一次「听雨 Cookie」";
                 return probe;
             }
 
@@ -674,29 +601,17 @@ namespace SteamToolbox.Core.Manifest
             bool ok = withCookie
                 ? http.TryGetWithCookie(url, cookie, out body, out message)
                 : http.TryGet(url, out body, out message);
-            if (!ok && NameOf(url).StartsWith("听雨", StringComparison.Ordinal))
-            {
-                string browserBody;
-                bool missing;
-                string browserMessage;
-                if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
-                {
-                    if (missing)
-                    {
-                        result.Message = NameOf(url) + "：源上没有这个游戏";
-                        result.Tried.Add(HostOf(url) + "：源上没有这个游戏");
-                        return result;
-                    }
-
-                    body = browserBody;
-                    ok = true;
-                }
-            }
-
             if (!ok)
             {
                 result.Message = NameOf(url) + "：" + message;
                 result.Tried.Add(HostOf(url) + "：" + message);
+                return result;
+            }
+
+            if (IsLoginWall(body))
+            {
+                result.Message = NameOf(url) + "：登录态过期了，重新贴一次「听雨 Cookie」";
+                result.Tried.Add(HostOf(url) + "：没登录");
                 return result;
             }
 
