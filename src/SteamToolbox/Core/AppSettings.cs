@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -30,7 +30,7 @@ namespace SteamToolbox.Core
         /// <summary>Hubcap Manifest 的 API 密钥。只落在本机 settings.ini，绝不进仓库。</summary>
         public string HubcapKey;
 
-        /// <summary>听雨的蛙云清单要 Steam 登录，这里存用户从浏览器复制来的 Cookie。只落本机。</summary>
+        /// <summary>听雨的蛙云清单要 Steam 登录，这里存站点发的那对 steamid + token。只落本机。</summary>
         public string TingyuCookie;
         public bool StopSteamBeforeSwitch = true;
         public bool LaunchAfterSwitch = true;
@@ -136,3 +136,5 @@ namespace SteamToolbox.Core
         }
     }
 }
+
+

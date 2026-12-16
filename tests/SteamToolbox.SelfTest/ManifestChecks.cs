@@ -163,12 +163,12 @@ namespace SteamToolbox.SelfTest
             check("清单: 源名映射",
                 LuaFetcher.NameOf("https://hubcapmanifest.com/api/v1/manifest/1") == "Hubcap（含清单）", "映射错");
 
-            // ---- 听雨（蛙云）：要 Steam 登录，靠用户贴的 Cookie ----
+            // ---- 听雨（蛙云）：要 Steam 登录，靠用户贴的整串 Cookie ----
             string tingyu = LuaFetcher.TingyuUrl(646570);
             check("清单: 听雨地址", tingyu == "https://yun.liushuile.dpdns.org/api/lua/646570", tingyu);
             check("清单: 听雨源名", LuaFetcher.NameOf(tingyu) == "听雨（蛙云）", LuaFetcher.NameOf(tingyu));
             check("清单: Cookie 只发给听雨",
-                LuaFetcher.CarriesCookie(tingyu, "session=a") && !LuaFetcher.CarriesCookie(urls[0], "session=a"),
+                LuaFetcher.CarriesCookie(tingyu, "sst_sess=x") && !LuaFetcher.CarriesCookie(urls[0], "sst_sess=x"),
                 "判错了");
 
             var noCookie = new FakeHttp();
@@ -177,32 +177,33 @@ namespace SteamToolbox.SelfTest
             check("清单: 没 Cookie 时听雨标要登录",
                 tingyuNoCookie.State == SourceState.Failed && tingyuNoCookie.Message.IndexOf("要登录", StringComparison.Ordinal) >= 0,
                 tingyuNoCookie.Message);
-            check("清单: 没 Cookie 就不发听雨请求", noCookie.LastCookieUrl.Length == 0, noCookie.LastCookieUrl);
+            check("清单: 没 Cookie 就不发听雨请求", noCookie.Tried.Count == 2 && noCookie.CookieCalls.Count == 0,
+                noCookie.Tried.Count.ToString());
 
             var withCookie = new FakeHttp();
             withCookie.Body[tingyu] = SampleLua;
             System.Collections.Generic.List<SourceProbe> cookieProbes =
-                LuaFetcher.ProbeAll(646570, withCookie, string.Empty, "session=abc");
+                LuaFetcher.ProbeAll(646570, withCookie, string.Empty, "sst_sess=abc; cf_clearance=def");
             check("清单: 带 Cookie 能查到听雨", cookieProbes[2].State == SourceState.Found, cookieProbes[2].Message);
-            check("清单: Cookie 真的带上去了", withCookie.LastCookie == "session=abc" && withCookie.LastCookieUrl == tingyu,
-                withCookie.LastCookieUrl);
+            check("清单: Cookie 走的是带 Cookie 的通道",
+                withCookie.CookieCalls.Count == 1 && withCookie.CookieCalls[0].EndsWith(tingyu, StringComparison.Ordinal),
+                withCookie.CookieCalls.Count.ToString());
 
-            LuaFetchResult tingyuTake = LuaFetcher.FetchFrom(646570, tingyu, Path.Combine(root, "cache7"), withCookie, "session=abc");
+            LuaFetchResult tingyuTake = LuaFetcher.FetchFrom(646570, tingyu, Path.Combine(root, "cache7"), withCookie, "sst_sess=abc");
             check("清单: 听雨能按源取", tingyuTake.Ok && tingyuTake.Source == "听雨（蛙云）", tingyuTake.Message);
 
             var expired = new FakeHttp();
             expired.Fail.Add(tingyu);
             expired.FailMessage[tingyu] = "HTTP 401";
-            SourceProbe expiredProbe = LuaFetcher.Probe(646570, tingyu, expired, "session=old");
+            SourceProbe expiredProbe = LuaFetcher.Probe(646570, tingyu, expired, "sst_sess=old");
             check("清单: 401 提示 Cookie 过期",
                 expiredProbe.State == SourceState.Failed && expiredProbe.Message.IndexOf("过期", StringComparison.Ordinal) >= 0,
                 expiredProbe.Message);
 
-            var leaked = new FakeHttp();
-            leaked.Body[urls[0]] = SampleLua;
-            LuaFetcher.FetchFrom(646570, urls[0], Path.Combine(root, "cache8"), leaked, "session=abc");
-            check("清单: 别的源不带听雨 Cookie", leaked.LastCookie.Length == 0, leaked.LastCookie);
-
+            var noLeak = new FakeHttp();
+            noLeak.Body[urls[0]] = SampleLua;
+            LuaFetcher.FetchFrom(646570, urls[0], Path.Combine(root, "cache8"), noLeak, "sst_sess=abc");
+            check("清单: 别的源不走 Cookie 通道", noLeak.CookieCalls.Count == 0, noLeak.CookieCalls.Count.ToString());
             // ---- 落盘 ----
             string steam = Path.Combine(root, "steam");
             Directory.CreateDirectory(Path.Combine(steam, "config", "st-plug-in"));
@@ -480,11 +481,14 @@ namespace SteamToolbox.SelfTest
             public readonly Dictionary<string, string> Body = new Dictionary<string, string>();
             public readonly List<string> Fail = new List<string>();
             public readonly Dictionary<string, string> FailMessage = new Dictionary<string, string>();
+            public readonly List<string> Tried = new List<string>();
+            public readonly List<string> CookieCalls = new List<string>();
 
             public bool TryGet(string url, out string body, out string message)
             {
                 body = string.Empty;
                 message = string.Empty;
+                Tried.Add(url);
                 if (Fail.Contains(url))
                 {
                     message = FailMessage.ContainsKey(url) ? FailMessage[url] : "测试里指定的失败";
@@ -500,14 +504,10 @@ namespace SteamToolbox.SelfTest
                 return TryGet(url, out body, out message);
             }
 
-            /// <summary>记下最后一次带 Cookie 的请求，供断言“Cookie 只发给听雨”用。</summary>
-            public string LastCookieUrl = string.Empty;
-            public string LastCookie = string.Empty;
-
+            /// <summary>带 Cookie 的通道单独记一笔，供断言“Cookie 只发给听雨”。</summary>
             public bool TryGetWithCookie(string url, string cookie, out string body, out string message)
             {
-                LastCookieUrl = url ?? string.Empty;
-                LastCookie = cookie ?? string.Empty;
+                CookieCalls.Add(url ?? string.Empty);
                 return TryGet(url, out body, out message);
             }
         }
@@ -536,3 +536,4 @@ namespace SteamToolbox.SelfTest
         }
     }
 }
+

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -19,7 +20,10 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>带 Bearer 的取文本（hubcap 的额度接口要密钥）。</summary>
         bool TryGetWithBearer(string url, string bearer, out string body, out string message);
 
-        /// <summary>带 Cookie 的取文本（听雨那类要 Steam 登录的站，顺带过 Cloudflare）。</summary>
+        /// <summary>
+        /// 带 Cookie 的取文本。Cloudflare 的关口只认浏览器指纹，.NET 自己的 TLS/HTTP 栈会被
+        /// 恒定拦成 403「Just a moment」，所以这条实现交给系统的 curl.exe 去取。
+        /// </summary>
         bool TryGetWithCookie(string url, string cookie, out string body, out string message);
     }
 
@@ -29,10 +33,6 @@ namespace SteamToolbox.Core.Manifest
     /// </summary>
     public sealed class SystemProxyHttp : ILuaHttp
     {
-        /// <summary>带 Cookie 的请求要伪装成浏览器，否则 Cloudflare 直接 403。</summary>
-        public const string BrowserUserAgent =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
         private static bool _tlsReady;
         private readonly int _timeoutMs;
 
@@ -47,20 +47,15 @@ namespace SteamToolbox.Core.Manifest
 
         public bool TryGet(string url, out string body, out string message)
         {
-            return TryGetCore(url, null, null, out body, out message);
+            return TryGetCore(url, null, out body, out message);
         }
 
         public bool TryGetWithBearer(string url, string bearer, out string body, out string message)
         {
-            return TryGetCore(url, bearer, null, out body, out message);
+            return TryGetCore(url, bearer, out body, out message);
         }
 
-        public bool TryGetWithCookie(string url, string cookie, out string body, out string message)
-        {
-            return TryGetCore(url, null, cookie, out body, out message);
-        }
-
-        private bool TryGetCore(string url, string bearer, string cookie, out string body, out string message)
+        private bool TryGetCore(string url, string bearer, out string body, out string message)
         {
             body = string.Empty;
             message = string.Empty;
@@ -71,18 +66,13 @@ namespace SteamToolbox.Core.Manifest
                 request.Method = "GET";
                 request.Timeout = _timeoutMs;
                 request.ReadWriteTimeout = _timeoutMs;
-                request.UserAgent = string.IsNullOrWhiteSpace(cookie) ? "SteamToolbox/1.0" : BrowserUserAgent;
+                request.UserAgent = "SteamToolbox/1.0";
                 request.Accept = "text/plain,*/*";
                 request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
                 request.Proxy = ResolveProxy();
                 if (!string.IsNullOrWhiteSpace(bearer))
                 {
                     request.Headers["Authorization"] = "Bearer " + bearer.Trim();
-                }
-
-                if (!string.IsNullOrWhiteSpace(cookie))
-                {
-                    request.Headers["Cookie"] = cookie.Trim();
                 }
 
                 using (var response = (HttpWebResponse)request.GetResponse())
@@ -175,6 +165,116 @@ namespace SteamToolbox.Core.Manifest
                 return null;
             }
         }
+
+        public bool TryGetWithCookie(string url, string cookie, out string body, out string message)
+        {
+            return TryCurl(url, cookie, out body, out message);
+        }
+
+        /// <summary>curl.exe 的绝对路径；Win10 1803 之后系统自带，找不到返回 null。</summary>
+        public static string FindCurl()
+        {
+            string sys = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "curl.exe");
+            if (File.Exists(sys)) return sys;
+            string win = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "curl.exe");
+            return File.Exists(win) ? win : null;
+        }
+
+        /// <summary>
+        /// 借系统的 curl 取一次。Cloudflare 会把 .NET 自带的 TLS 指纹拦成 403，
+        /// curl 走的是另一套握手，带同样的 UA/Cookie 就能过；所以这条路径单独走进程。
+        /// </summary>
+        private bool TryCurl(string url, string cookie, out string body, out string message)
+        {
+            body = string.Empty;
+            message = string.Empty;
+            string curl = FindCurl();
+            if (curl == null)
+            {
+                message = "这台机器没有 curl.exe，取不了要过 Cloudflare 的源";
+                return false;
+            }
+
+            string dir = Path.Combine(Path.GetTempPath(), "SteamToolbox-curl");
+            string stem = Guid.NewGuid().ToString("N");
+            string cfg = Path.Combine(dir, stem + ".cfg");
+            string outFile = Path.Combine(dir, stem + ".out");
+            try
+            {
+                Directory.CreateDirectory(dir);
+
+                // Cookie 写进临时配置而不是命令行，免得口令出现在进程列表里。
+                var cfgText = new StringBuilder();
+                cfgText.AppendLine("silent");
+                cfgText.AppendLine("show-error");
+                cfgText.AppendLine("user-agent = \"SteamToolbox/1.0\"");
+                if (!string.IsNullOrWhiteSpace(cookie))
+                {
+                    cfgText.AppendLine("header = \"Cookie: " + cookie.Trim().Replace("\"", string.Empty) + "\"");
+                }
+                File.WriteAllText(cfg, cfgText.ToString(), new UTF8Encoding(false));
+
+                var proxy = ResolveProxy() as WebProxy;
+                var args = new StringBuilder();
+                args.Append("--max-time ").Append((_timeoutMs / 1000).ToString(CultureInfo.InvariantCulture)).Append(' ');
+                args.Append("--config \"").Append(cfg).Append("\" ");
+                args.Append("-o \"").Append(outFile).Append("\" ");
+                args.Append("-w \"%{http_code}\" ");
+                if (proxy != null && proxy.Address != null)
+                {
+                    args.Append("-x \"").Append(proxy.Address.Authority).Append("\" ");
+                }
+                args.Append('"').Append(url).Append('"');
+
+                var psi = new ProcessStartInfo(curl, args.ToString())
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.ASCII
+                };
+
+                using (var proc = Process.Start(psi))
+                {
+                    string codeText = proc.StandardOutput.ReadToEnd().Trim();
+                    string errText = proc.StandardError.ReadToEnd().Trim();
+                    if (!proc.WaitForExit(_timeoutMs + 5000))
+                    {
+                        try { proc.Kill(); } catch (Exception) { }
+                        message = "curl 超时";
+                        return false;
+                    }
+
+                    int code;
+                    if (!int.TryParse(codeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out code) || code == 0)
+                    {
+                        message = errText.Length > 0 ? "网络不可达（" + errText + "）" : "网络不可达";
+                        return false;
+                    }
+
+                    if (code != 200)
+                    {
+                        message = "HTTP " + code.ToString(CultureInfo.InvariantCulture);
+                        return false;
+                    }
+
+                    body = File.Exists(outFile) ? File.ReadAllText(outFile, Encoding.UTF8) : string.Empty;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(cfg)) File.Delete(cfg); } catch (Exception) { }
+                try { if (File.Exists(outFile)) File.Delete(outFile); } catch (Exception) { }
+            }
+        }
     }
 
     public sealed class LuaFetchResult
@@ -244,7 +344,7 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>自定义源的 URL 模板，{appid} 会被替换。给自建镜像/内网源留的口子。</summary>
         public const string AppIdToken = "{appid}";
 
-        /// <summary>听雨的蛙云清单：站上那份 lua 要 Steam 登录，匿名只给 401。</summary>
+        /// <summary>听雨的蛙云清单：站上那份 lua 要 Steam 登录（Cookie），匿名只给 401。</summary>
         public const string TingyuHost = "yun.liushuile.dpdns.org";
 
         public static string TingyuUrl(int appId)
@@ -336,7 +436,7 @@ namespace SteamToolbox.Core.Manifest
             return ProbeAll(appId, http, extraTemplate, null);
         }
 
-        /// <summary>同上，额外带上听雨（有 Cookie 时真去取，没有就明确标“要登录”）。</summary>
+        /// <summary>同上，外加听雨（贴了 Cookie 才真去取，没有就明确标“要登录”）。</summary>
         public static List<SourceProbe> ProbeAll(int appId, ILuaHttp http, string extraTemplate, string tingyuCookie)
         {
             var probes = new List<SourceProbe>();
@@ -391,13 +491,15 @@ namespace SteamToolbox.Core.Manifest
 
             string body;
             string message;
-            bool ok = withCookie ? http.TryGetWithCookie(url, cookie, out body, out message) : http.TryGet(url, out body, out message);
+            bool ok = withCookie
+                ? http.TryGetWithCookie(url, cookie, out body, out message)
+                : http.TryGet(url, out body, out message);
             if (!ok)
             {
                 probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
                 if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
-                else if (message == "HTTP 401") probe.Message = withCookie ? "Cookie 过期了，重新贴一次" : "要登录（没带 Cookie）";
-                else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了（Cookie 要整串贴，含 cf_clearance）";
+                else if (message == "HTTP 401") probe.Message = "登录态过期了：重新从浏览器复制一次 Cookie";
+                else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了，稍后再试";
                 else probe.Message = message;
                 return probe;
             }
@@ -438,7 +540,9 @@ namespace SteamToolbox.Core.Manifest
             string body;
             string message;
             bool withCookie = CarriesCookie(url, cookie);
-            bool ok = withCookie ? http.TryGetWithCookie(url, cookie, out body, out message) : http.TryGet(url, out body, out message);
+            bool ok = withCookie
+                ? http.TryGetWithCookie(url, cookie, out body, out message)
+                : http.TryGet(url, out body, out message);
             if (!ok)
             {
                 result.Message = NameOf(url) + "：" + message;

@@ -62,7 +62,7 @@ namespace SteamToolbox.UI.Pages
         private readonly Label _result = Theme.Sub(string.Empty);
         private readonly TextBox _hubKey = new TextBox { Width = 260, UseSystemPasswordChar = true };
         private readonly FlatButton _saveKey = new FlatButton { Text = "保存", Width = 96 };
-        private readonly TextBox _tyCookie = new TextBox { Width = 260, UseSystemPasswordChar = true };
+        private readonly TextBox _tyAuth = new TextBox { Width = 260, UseSystemPasswordChar = true };
         private readonly FlatButton _saveTy = new FlatButton { Text = "保存", Width = 96 };
         private readonly Label _quota = Theme.Sub(string.Empty);
 
@@ -171,8 +171,8 @@ namespace SteamToolbox.UI.Pages
             };
             tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 276f));
             tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116f));
-            _tyCookie.Dock = DockStyle.Fill;
-            tyRow.Controls.Add(_tyCookie, 0, 0);
+            _tyAuth.Dock = DockStyle.Fill;
+            tyRow.Controls.Add(_tyAuth, 0, 0);
             tyRow.Controls.Add(_saveTy, 1, 0);
             rows.Controls.Add(RowLabel("听雨 Cookie"), 0, 3);
             rows.Controls.Add(tyRow, 1, 3);
@@ -213,7 +213,7 @@ namespace SteamToolbox.UI.Pages
 
             var tip = Theme.Sub(
                 "流程：填 appid → 点「查各源」。免费的 maniLuahub、cf-manifest-hub 一次全问一遍；听雨的蛙云清单要 Steam 登录，"
-                + "把浏览器里那整串 Cookie 贴到「听雨 Cookie」再存，列表里才会真去取（它还要过 Cloudflare，UA 得装成浏览器）。"
+                + "把开发者工具里那整串 Cookie（sst_sess=…; cf_clearance=…）贴到「听雨 Cookie」再存，列表里才会真去取。"
                 + "填了密钥还会免费查一次 Hubcap 的 /api/v1/status"
                 + "（这个接口实测不计额度）。列表里写清每家「有 / 空壳 / 没有 / 失败」，一次就能看出谁有。"
                 + "点一行选中你要的源，再点「从选中源取」。选 lua 源时正文在查询阶段就到手了，不会再发请求、不花额度；"
@@ -234,7 +234,7 @@ namespace SteamToolbox.UI.Pages
                 string saved = _v.Settings.HubcapKey ?? string.Empty;
                 if (!_hubKey.Focused) _hubKey.Text = saved;
                 string cookie = _v.Settings.TingyuCookie ?? string.Empty;
-                if (!_tyCookie.Focused) _tyCookie.Text = cookie;
+                if (!_tyAuth.Focused) _tyAuth.Text = cookie;
             }
             RefreshBackendHint();
             RefreshQuota();
@@ -253,16 +253,30 @@ namespace SteamToolbox.UI.Pages
             RefreshQuota();
         }
 
-        /// <summary>听雨的 lua 要 Steam 登录态；Cookie 只从本机设置读，也只发给听雨的域名。</summary>
+        /// <summary>听雨的 lua 要 Steam 登录态：Cookie 只存本机、也只发给听雨的域名。</summary>
         private void SaveTingyuCookie()
         {
             if (_v.Settings == null) return;
-            _v.Settings.TingyuCookie = _tyCookie.Text.Trim();
+            string raw = _tyAuth.Text.Trim();
+            _v.Settings.TingyuCookie = raw;
             _v.Settings.Save();
             _result.ForeColor = Theme.Ok;
-            _result.Text = _tyCookie.Text.Trim().Length == 0
-                ? "已清空听雨 Cookie：那一家在列表里会显示「要登录」。"
-                : "听雨 Cookie 已存到本机设置文件（只在取听雨的源时带上，不发给别家）。";
+            if (raw.Length == 0)
+            {
+                _result.Text = "已清空听雨 Cookie：那一家在列表里会显示「要登录」。";
+                Disarm();
+                return;
+            }
+
+            if (raw.IndexOf("sst_sess=", StringComparison.Ordinal) < 0)
+            {
+                _result.ForeColor = Theme.Undetermined;
+                _result.Text = "这段里没看到 sst_sess= ：要在开发者工具里整串复制 Cookie（含 cf_clearance），只截一段会被挡。";
+                Disarm();
+                return;
+            }
+
+            _result.Text = "听雨 Cookie 已存到本机设置文件（只发给听雨的域名）。它是会过期的，401 时重贴一次。";
             Disarm();
         }
 
@@ -896,3 +910,5 @@ namespace SteamToolbox.UI.Pages
         }
     }
 }
+
+
