@@ -64,6 +64,7 @@ namespace SteamToolbox.UI.Pages
         private readonly FlatButton _saveKey = new FlatButton { Text = "保存", Width = 96 };
         private readonly TextBox _tyAuth = new TextBox { Width = 260, UseSystemPasswordChar = true };
         private readonly FlatButton _saveTy = new FlatButton { Text = "保存", Width = 96 };
+        private readonly FlatButton _loginTy = new FlatButton { Text = "登录", Width = 96 };
         private readonly Label _quota = Theme.Sub(string.Empty);
 
         private string _text = string.Empty;
@@ -101,6 +102,7 @@ namespace SteamToolbox.UI.Pages
             _appId.TextChanged += delegate { Disarm(); };
             _saveKey.Click += delegate { SaveHubcapKey(); };
             _saveTy.Click += delegate { SaveTingyuCookie(); };
+            _loginTy.Click += delegate { LoginTingyu(); };
 
             var stack = new FlowLayoutPanel
             {
@@ -163,17 +165,19 @@ namespace SteamToolbox.UI.Pages
 
             var tyRow = new TableLayoutPanel
             {
-                ColumnCount = 2,
+                ColumnCount = 3,
                 RowCount = 1,
                 AutoSize = true,
                 BackColor = Theme.Card,
                 Margin = new Padding(0)
             };
-            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 276f));
-            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116f));
+            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200f));
+            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
+            tyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104f));
             _tyAuth.Dock = DockStyle.Fill;
             tyRow.Controls.Add(_tyAuth, 0, 0);
             tyRow.Controls.Add(_saveTy, 1, 0);
+            tyRow.Controls.Add(_loginTy, 2, 0);
             rows.Controls.Add(RowLabel("听雨 Cookie"), 0, 3);
             rows.Controls.Add(tyRow, 1, 3);
 
@@ -235,6 +239,7 @@ namespace SteamToolbox.UI.Pages
                 if (!_hubKey.Focused) _hubKey.Text = saved;
                 string cookie = _v.Settings.TingyuCookie ?? string.Empty;
                 if (!_tyAuth.Focused) _tyAuth.Text = cookie;
+                LuaFetcher.TingyuUserAgent = _v.Settings.TingyuUserAgent ?? string.Empty;
             }
             RefreshBackendHint();
             RefreshQuota();
@@ -276,7 +281,67 @@ namespace SteamToolbox.UI.Pages
                 return;
             }
 
-            _result.Text = "听雨 Cookie 已存到本机设置文件（只发给听雨的域名）。它是会过期的，401 时重贴一次。";
+            _result.Text = "听雨 Cookie 已存到本机设置文件（只发给听雨的域名）。顺手塞进内置浏览器里，以后它自己续 Cloudflare 凭证。";
+            string seed = raw;
+            Task.Run(delegate
+            {
+                BrowserHarvest got = BrowserSession.Harvest(false, 6000, seed);
+                if (got == null || !got.Ok) return;
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        if (_v.Settings == null) return;
+                        _v.Settings.TingyuCookie = got.Cookie;
+                        if (!string.IsNullOrEmpty(got.UserAgent)) _v.Settings.TingyuUserAgent = got.UserAgent;
+                        _v.Settings.Save();
+                        LuaFetcher.TingyuUserAgent = _v.Settings.TingyuUserAgent ?? string.Empty;
+                    });
+                }
+                catch (Exception)
+                {
+                    // 页面已经关掉就算了
+                }
+            });
+            Disarm();
+        }
+
+        /// <summary>
+        /// 听雨要 Steam 登录 + 过 Cloudflare，只有真浏览器能过：开一个独立 profile 的 Edge 窗口让用户登一次，
+        /// 通过 DevTools 把 Cookie 和 UA 读回来。之后这份 profile 一直留着，凭证要过期时它自己会续。
+        /// </summary>
+        private async void LoginTingyu()
+        {
+            if (_v.Settings == null) return;
+            if (BrowserSession.FindBrowser() == null)
+            {
+                _result.ForeColor = Theme.Undetermined;
+                _result.Text = "这台机器没找到 Edge / Chrome，就在浏览器里整串复制 Cookie 贴上面那行。";
+                return;
+            }
+
+            string seed = (_v.Settings.TingyuCookie ?? string.Empty).Trim();
+            _loginTy.Enabled = false;
+            _result.ForeColor = Theme.TextSub;
+            _result.Text = "开了一个浏览器窗口：在里面用 Steam 登进去（Cloudflare 它会自己过）。登好了这里会自动收工。";
+
+            BrowserHarvest got = await Task.Run(() => BrowserSession.Harvest(true, 240000, seed));
+            _loginTy.Enabled = true;
+
+            if (got == null || !got.Ok)
+            {
+                _result.ForeColor = Theme.Undetermined;
+                _result.Text = got == null ? "浏览器那边没回话" : got.Message;
+                return;
+            }
+
+            _v.Settings.TingyuCookie = got.Cookie;
+            if (!string.IsNullOrEmpty(got.UserAgent)) _v.Settings.TingyuUserAgent = got.UserAgent;
+            _v.Settings.Save();
+            LuaFetcher.TingyuUserAgent = _v.Settings.TingyuUserAgent ?? string.Empty;
+            _tyAuth.Text = got.Cookie;
+            _result.ForeColor = Theme.Ok;
+            _result.Text = "登录态拿到了（连 Cloudflare 凭证一起存进这个 profile）。以后过期它自己续，实在续不上再点一次「登录」。";
             Disarm();
         }
 
@@ -443,6 +508,32 @@ namespace SteamToolbox.UI.Pages
             {
                 var http = new SystemProxyHttp();
                 List<SourceProbe> probes = LuaFetcher.ProbeAll(appId, http, string.Empty, cookie);
+                string renewedCookie = string.Empty;
+                string renewedUa = string.Empty;
+
+                // 听雨的凭证会过期：手上有一份却撞上 401/403 时，让真浏览器顺手续一次再问一遍。
+                SourceProbe tingyu = null;
+                foreach (SourceProbe p in probes)
+                {
+                    if (p != null && p.Name == LuaFetcher.TingyuName) { tingyu = p; break; }
+                }
+
+                if (tingyu != null && tingyu.State == SourceState.Failed && cookie.Length > 0
+                    && (tingyu.Message.IndexOf("过期", StringComparison.Ordinal) >= 0
+                        || tingyu.Message.IndexOf("Cloudflare", StringComparison.Ordinal) >= 0))
+                {
+                    BrowserHarvest fresh = BrowserSession.Harvest(false, 7000, cookie);
+                    if (fresh.Ok)
+                    {
+                        renewedCookie = fresh.Cookie;
+                        renewedUa = fresh.UserAgent;
+                        SourceProbe again = LuaFetcher.Probe(appId, LuaFetcher.TingyuUrl(appId), http, renewedCookie);
+                        for (int i = 0; i < probes.Count; i++)
+                        {
+                            if (probes[i] != null && probes[i].Name == LuaFetcher.TingyuName) probes[i] = again;
+                        }
+                    }
+                }
 
                 HubcapStatus status = null;
                 string statusMessage = string.Empty;
@@ -455,7 +546,21 @@ namespace SteamToolbox.UI.Pages
                 {
                     BeginInvoke((Action)delegate
                     {
+                        if (renewedCookie.Length > 0)
+                        {
+                            _v.Settings.TingyuCookie = renewedCookie;
+                            if (renewedUa.Length > 0) _v.Settings.TingyuUserAgent = renewedUa;
+                            _v.Settings.Save();
+                            LuaFetcher.TingyuUserAgent = renewedUa;
+                            _tyAuth.Text = renewedCookie;
+                        }
+
                         OnScanned(appId, probes, status, statusMessage, presence, occurrences, appInfoMessage, key.Length > 0);
+                        if (renewedCookie.Length > 0)
+                        {
+                            _result.ForeColor = Theme.Ok;
+                            _result.Text = "听雨的登录态顺手换新了。";
+                        }
                     });
                 }
                 catch (Exception)

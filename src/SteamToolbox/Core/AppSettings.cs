@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -30,8 +30,11 @@ namespace SteamToolbox.Core
         /// <summary>Hubcap Manifest 的 API 密钥。只落在本机 settings.ini，绝不进仓库。</summary>
         public string HubcapKey;
 
-        /// <summary>听雨的蛙云清单要 Steam 登录，这里存站点发的那对 steamid + token。只落本机。</summary>
+        /// <summary>听雨的蛙云清单要 Steam 登录，这里存浏览器发下来的整串 Cookie。只落本机。</summary>
         public string TingyuCookie;
+
+        /// <summary>配 Cookie 一起用的 UA（Cloudflare 的凭证绑 UA），不填就退回默认那串。</summary>
+        public string TingyuUserAgent;
         public bool StopSteamBeforeSwitch = true;
         public bool LaunchAfterSwitch = true;
 
@@ -83,6 +86,7 @@ namespace SteamToolbox.Core
                         case "smallaccountid": s.SmallAccountId = v; break;
                         case "hubcapkey": s.HubcapKey = v; break;
                         case "tingyucookie": s.TingyuCookie = v; break;
+                case "tingyuua": s.TingyuUserAgent = v; break;
                         case "stopsteambeforeswitch": s.StopSteamBeforeSwitch = ParseBool(v, true); break;
                         case "launchafterswitch": s.LaunchAfterSwitch = ParseBool(v, true); break;
                     }
@@ -112,6 +116,7 @@ namespace SteamToolbox.Core
                 sb.AppendLine("smallaccountid=" + (SmallAccountId ?? string.Empty));
                 sb.AppendLine("hubcapkey=" + (HubcapKey ?? string.Empty));
                 sb.AppendLine("tingyucookie=" + (TingyuCookie ?? string.Empty));
+            sb.AppendLine("tingyuua=" + (TingyuUserAgent ?? string.Empty));
                 sb.AppendLine("stopsteambeforeswitch=" + (StopSteamBeforeSwitch ? "1" : "0"));
                 sb.AppendLine("launchafterswitch=" + (LaunchAfterSwitch ? "1" : "0"));
                 File.WriteAllText(PointerPath, sb.ToString(), Encoding.UTF8);

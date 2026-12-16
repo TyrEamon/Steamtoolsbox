@@ -208,7 +208,8 @@ namespace SteamToolbox.Core.Manifest
                 var cfgText = new StringBuilder();
                 cfgText.AppendLine("silent");
                 cfgText.AppendLine("show-error");
-                cfgText.AppendLine("user-agent = \"SteamToolbox/1.0\"");
+                string ua = string.IsNullOrWhiteSpace(LuaFetcher.TingyuUserAgent) ? "SteamToolbox/1.0" : LuaFetcher.TingyuUserAgent.Trim();
+                cfgText.AppendLine("user-agent = \"" + ua.Replace("\"", string.Empty) + "\"");
                 if (!string.IsNullOrWhiteSpace(cookie))
                 {
                     cfgText.AppendLine("header = \"Cookie: " + cookie.Trim().Replace("\"", string.Empty) + "\"");
@@ -347,6 +348,15 @@ namespace SteamToolbox.Core.Manifest
         /// <summary>听雨的蛙云清单：站上那份 lua 要 Steam 登录（Cookie），匿名只给 401。</summary>
         public const string TingyuHost = "yun.liushuile.dpdns.org";
 
+        /// <summary>列表里那一行的名字，UI 和查询两边都用它对齐。</summary>
+        public const string TingyuName = "听雨（蛙云）";
+
+        /// <summary>
+        /// 取听雨时用的 UA。Cloudflare 的凭证和浏览器的 UA 绑在一起，
+        /// 所以登录窗口拿到什么 UA 就存什么，curl 照着发。
+        /// </summary>
+        public static string TingyuUserAgent = string.Empty;
+
         public static string TingyuUrl(int appId)
         {
             return "https://" + TingyuHost + "/api/lua/" + appId.ToString(CultureInfo.InvariantCulture);
@@ -459,6 +469,55 @@ namespace SteamToolbox.Core.Manifest
             return probes;
         }
 
+        /// <summary>
+        /// 听雨挡在 Cloudflare 后面，.NET 和 curl 都借不到浏览器的握手凭证，
+        /// 所以最后一步是让本机浏览器自己去把这个 appid 的 lua 下回来。
+        /// </summary>
+        public static bool TryTingyuBrowser(int appId, string cookie, out string body, out bool missing, out string message)
+        {
+            body = string.Empty;
+            missing = false;
+            message = string.Empty;
+            if (string.IsNullOrEmpty(BrowserSession.FindBrowser()))
+            {
+                message = "本机没装 Edge / Chrome，没法自动过验证";
+                return false;
+            }
+
+            BrowserBody got = BrowserSession.FetchDirect("/api/lua/" + appId.ToString(CultureInfo.InvariantCulture),
+                12000, cookie, true);
+            if (!got.Ok)
+            {
+                message = got.Message;
+                return false;
+            }
+
+            body = got.Body;
+            string trimmed = body.TrimStart();
+            if (trimmed.StartsWith("{", StringComparison.Ordinal))
+            {
+                if (body.IndexOf("\"login\":true", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    body = string.Empty;
+                    message = "要登录：点「登录」那个按钮，登一次就行";
+                    return false;
+                }
+
+                if (body.IndexOf("\"error\"", StringComparison.OrdinalIgnoreCase) >= 0
+                    && body.IndexOf("appid", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    missing = true;
+                    return true;
+                }
+
+                message = "听雨那边回了：" + body.Trim();
+                body = string.Empty;
+                return false;
+            }
+
+            return true;
+        }
+
         /// <summary>探一个源：404 记“没有”，能取到但没清单号记“空壳”，其余失败记“失败”。</summary>
         public static SourceProbe Probe(int appId, string url, ILuaHttp http)
         {
@@ -481,11 +540,21 @@ namespace SteamToolbox.Core.Manifest
                 return probe;
             }
 
+            bool isTingyu = NameOf(url).StartsWith("听雨", StringComparison.Ordinal);
             bool withCookie = CarriesCookie(url, cookie);
-            if (NameOf(url).StartsWith("听雨", StringComparison.Ordinal) && !withCookie)
+            if (isTingyu && !withCookie)
             {
+                // 手上没 Cookie 也别急着报“要登录”：内置浏览器 profile 里可能还留着登录态。
+                string browserBody;
+                bool missing;
+                string browserMessage;
+                if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
+                {
+                    return FromBody(probe, appId, browserBody, missing);
+                }
+
                 probe.State = SourceState.Failed;
-                probe.Message = "要登录：把听雨的 Cookie 贴到上面那行再查";
+                probe.Message = "要登录：点「登录」那个按钮，登一次就行";
                 return probe;
             }
 
@@ -496,14 +565,39 @@ namespace SteamToolbox.Core.Manifest
                 : http.TryGet(url, out body, out message);
             if (!ok)
             {
+                if (isTingyu && (message == "HTTP 401" || message == "HTTP 403"))
+                {
+                    string browserBody;
+                    bool missing;
+                    string browserMessage;
+                    if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
+                    {
+                        return FromBody(probe, appId, browserBody, missing);
+                    }
+                }
+
                 probe.State = message == "HTTP 404" ? SourceState.Missing : SourceState.Failed;
                 if (message == "HTTP 404") probe.Message = "源上没有这个游戏";
-                else if (message == "HTTP 401") probe.Message = "登录态过期了：重新从浏览器复制一次 Cookie";
+                else if (message == "HTTP 401") probe.Message = "登录态过期了：点「登录」按钮再开一次就行";
                 else if (message == "HTTP 403") probe.Message = "被 Cloudflare 挡了，稍后再试";
                 else probe.Message = message;
                 return probe;
             }
 
+            return FromBody(probe, appId, body, false);
+        }
+
+        /// <summary>拿到的正文统一在这里定性：没有 / 空壳 / 有清单。</summary>
+        private static SourceProbe FromBody(SourceProbe probe, int appId, string body, bool missing)
+        {
+            if (missing)
+            {
+                probe.State = SourceState.Missing;
+                probe.Message = "源上没有这个游戏";
+                return probe;
+            }
+
+            string message;
             if (!IsUsable(body, appId, out message))
             {
                 probe.State = SourceState.Placeholder;
@@ -516,9 +610,7 @@ namespace SteamToolbox.Core.Manifest
 
             LuaScript script;
             string parseMessage;
-            probe.Message = LuaScript.TryParse(body, out script, out parseMessage)
-                ? script.Summary()
-                : "能取到";
+            probe.Message = LuaScript.TryParse(body, out script, out parseMessage) ? script.Summary() : "能取到";
             return probe;
         }
 
@@ -543,6 +635,25 @@ namespace SteamToolbox.Core.Manifest
             bool ok = withCookie
                 ? http.TryGetWithCookie(url, cookie, out body, out message)
                 : http.TryGet(url, out body, out message);
+            if (!ok && NameOf(url).StartsWith("听雨", StringComparison.Ordinal))
+            {
+                string browserBody;
+                bool missing;
+                string browserMessage;
+                if (TryTingyuBrowser(appId, cookie, out browserBody, out missing, out browserMessage))
+                {
+                    if (missing)
+                    {
+                        result.Message = NameOf(url) + "：源上没有这个游戏";
+                        result.Tried.Add(HostOf(url) + "：源上没有这个游戏");
+                        return result;
+                    }
+
+                    body = browserBody;
+                    ok = true;
+                }
+            }
+
             if (!ok)
             {
                 result.Message = NameOf(url) + "：" + message;
